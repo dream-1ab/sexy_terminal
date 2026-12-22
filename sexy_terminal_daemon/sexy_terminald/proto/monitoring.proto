@@ -1,0 +1,91 @@
+syntax = "proto3";
+package sexyterminal.monitoring.v1;
+
+// Read-only measurements of the daemon host.
+service SystemMonitor {
+  rpc GetHardwareInfo(HardwareInfoRequest) returns (HardwareInfo);
+  rpc GetSnapshot(MonitorRequest) returns (SystemSnapshot);
+  rpc Watch(MonitorRequest) returns (stream SystemSnapshot);
+}
+
+message MonitorRequest { bool include_processes = 1; }
+
+message SystemSnapshot {
+  uint64 sampled_at_unix_ms = 1;
+  CpuMetrics cpu = 2;
+  MemoryMetrics memory = 3;
+  repeated ProcessMetrics processes = 4;
+  uint64 process_count = 5;
+  // Absent when GPU telemetry is unavailable.
+  GpuMetrics gpus = 6;
+  bool processes_truncated = 7;
+}
+
+message CpuMetrics {
+  float usage_percent = 1;
+  repeated float logical_cpu_usage_percent = 2;
+}
+
+message MemoryMetrics {
+  uint64 total_bytes = 1;
+  uint64 available_bytes = 2;
+  uint64 used_bytes = 3;
+  uint64 swap_total_bytes = 4;
+  uint64 swap_used_bytes = 5;
+}
+
+message ProcessMetrics {
+  uint32 pid = 1;
+  optional uint32 parent_pid = 2;
+  string name = 3;
+  // 100% is one logical CPU. Multithreaded processes can exceed 100%.
+  float cpu_usage_percent = 4;
+  uint64 resident_memory_bytes = 5;
+  uint64 started_at_unix_seconds = 6;
+}
+
+message GpuMetrics { repeated GpuDevice devices = 1; }
+message GpuDevice {
+  string id = 1;
+  string name = 2;
+  optional float utilization_percent = 3;
+  optional uint64 memory_total_bytes = 4;
+  optional uint64 memory_used_bytes = 5;
+  optional float temperature_celsius = 6;
+  optional float power_watts = 7;
+}
+
+message HardwareInfoRequest {}
+
+message HardwareInfo {
+  // One entry per logical CPU reported by the host.
+  repeated LogicalCpuInfo logical_cpus = 1;
+  optional uint32 physical_core_count = 2;
+  optional uint64 total_memory_bytes = 3;
+  // Absent when no inventory provider is available.
+  GpuInventory gpus = 4;
+  MemoryInventory memory_modules = 5;
+}
+
+message LogicalCpuInfo {
+  uint32 index = 1;
+  optional string label = 2;
+  optional string vendor = 3;
+  optional string model = 4;
+}
+
+message GpuInventory { repeated GpuInfo devices = 1; }
+message GpuInfo {
+  string id = 1;
+  optional string model = 2;
+  optional string vendor = 3;
+  optional uint64 memory_bytes = 4;
+  optional bool unified_memory = 5;
+}
+
+message MemoryInventory { repeated MemoryModule modules = 1; }
+message MemoryModule {
+  optional string slot = 1;
+  optional string model = 2;
+  optional uint64 capacity_bytes = 3;
+}

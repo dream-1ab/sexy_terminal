@@ -1,0 +1,60 @@
+syntax = "proto3";
+package sexyterminal.v1;
+
+service TerminalDaemon {
+  rpc Status(Empty) returns (DaemonStatus);
+  rpc Stop(Empty) returns (Empty);
+  rpc List(Empty) returns (SessionList);
+  rpc Create(CreateSession) returns (SessionInfo);
+  rpc StopSession(SessionRef) returns (Empty);
+  rpc RestartSession(SessionRef) returns (Empty);
+  rpc Remove(SessionRef) returns (Empty);
+  rpc Attach(stream AttachRequest) returns (stream ScreenUpdate);
+}
+message Empty {}
+message DaemonStatus { optional string profiles = 1; }
+message SessionRef { string workspace = 1; string name = 2; }
+message SessionInfo { SessionRef session = 1; string id = 2; bool running = 3; }
+message SessionList { repeated SessionInfo sessions = 1; repeated string workspaces = 2; }
+message CreateSession { SessionRef session = 1; optional string program = 2; repeated string args = 3; }
+message AttachRequest {
+  oneof request {
+    SessionRef session = 1;
+    string text = 2;
+    bytes protocol_bytes = 3;
+    Size resize = 4;
+    Key key = 5;
+  }
+}
+message Key {
+  enum Kind { CHARACTER = 0; UP = 1; DOWN = 2; LEFT = 3; RIGHT = 4; ENTER = 5; BACKSPACE = 6; TAB = 7; ESCAPE = 8; }
+  Kind kind = 1;
+  string character = 2;
+  bool shift = 3;
+  bool alt = 4;
+  bool ctrl = 5;
+}
+message Size { uint32 cols = 1; uint32 rows = 2; }
+message Color { oneof value { uint32 indexed = 1; uint32 rgb = 2; } }
+message Cell {
+  string text = 1;
+  Color foreground = 2;
+  Color background = 3;
+  bool bold = 4;
+  bool italic = 5;
+  bool underline = 6;
+  bool inverse = 7;
+  bool wide = 8;
+  bool continuation = 9;
+}
+message Row { uint32 index = 1; repeated Cell cells = 2; }
+message Cursor { uint32 row = 1; uint32 col = 2; bool hidden = 3; }
+message ScreenUpdate {
+  uint64 generation = 1;
+  uint64 revision = 2;
+  optional uint64 base_revision = 3;
+  Size size = 4;
+  repeated Row rows = 5;
+  Cursor cursor = 6;
+  bool alternate_screen = 7;
+}

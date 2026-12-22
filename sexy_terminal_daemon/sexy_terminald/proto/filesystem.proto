@@ -1,0 +1,61 @@
+syntax = "proto3";
+package sexyterminal.filesystem.v1;
+
+service FileSystem {
+  rpc Locations(LocationsRequest) returns (LocationsResponse);
+  rpc ListDirectory(PathRequest) returns (stream DirectoryEntry);
+  rpc Stat(PathRequest) returns (FileMetadata);
+  rpc CreateDirectory(CreateDirectoryRequest) returns (MutationResponse);
+  rpc Move(MoveRequest) returns (MutationResponse);
+  rpc Remove(RemoveRequest) returns (MutationResponse);
+  // Clients write full downloads to a local .part file and rename after successful EOF.
+  rpc Download(DownloadRequest) returns (stream FileChunk);
+  // The server stages uploads in a .part file beside the destination.
+  rpc Upload(stream UploadRequest) returns (UploadResponse);
+}
+
+message LocationsRequest {}
+message LocationsResponse { optional string home = 1; string working_directory = 2; }
+message PathRequest { string path = 1; }
+enum FileKind {
+  FILE_KIND_UNSPECIFIED = 0;
+  FILE_KIND_FILE = 1;
+  FILE_KIND_DIRECTORY = 2;
+  FILE_KIND_SYMLINK = 3;
+  FILE_KIND_OTHER = 4;
+}
+message FileMetadata {
+  FileKind kind = 1;
+  uint64 size = 2;
+  optional int64 modified_unix_ms = 3;
+  optional uint32 unix_mode = 4;
+}
+message DirectoryEntry { string name = 1; FileMetadata metadata = 2; }
+message CreateDirectoryRequest { string path = 1; bool parents = 2; }
+message MoveRequest { string source = 1; string destination = 2; }
+message RemoveRequest { string path = 1; bool recursive = 2; }
+message MutationResponse {}
+message DownloadRequest {
+  string path = 1;
+  uint64 offset = 2;
+  optional uint64 length = 3;
+}
+message FileChunk {
+  bytes data = 1;
+  // Final message only. Raw 32-byte SHA-256 of the streamed range.
+  optional bytes sha256 = 2;
+}
+message UploadHeader {
+  string path = 1;
+  bool overwrite = 2;
+  optional uint64 size = 3;
+  // Raw 32-byte SHA-256 of the complete upload.
+  optional bytes sha256 = 4;
+}
+message UploadRequest {
+  oneof part {
+    UploadHeader header = 1;
+    bytes data = 2;
+  }
+}
+message UploadResponse { uint64 bytes_written = 1; }
