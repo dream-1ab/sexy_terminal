@@ -28,21 +28,42 @@ void showAppContextMenu(
             onTap: dismiss,
           ),
         ),
-        Positioned(
-          left: localPosition.dx,
-          top: localPosition.dy,
-          child: _AppContextMenu(
-            actions: actions,
-            onSelected: (action) {
-              dismiss();
-              action.onSelected();
-            },
+        Positioned.fill(
+          child: CustomSingleChildLayout(
+            delegate: _ContextMenuLayout(localPosition),
+            child: _AppContextMenu(
+              actions: actions,
+              onSelected: (action) {
+                dismiss();
+                action.onSelected();
+              },
+            ),
           ),
         ),
       ],
     ),
   );
   overlay.insert(entry);
+}
+
+class _ContextMenuLayout extends SingleChildLayoutDelegate {
+  const _ContextMenuLayout(this.anchor);
+
+  final Offset anchor;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+    anchor.dx.clamp(0.0, size.width - childSize.width),
+    anchor.dy.clamp(0.0, size.height - childSize.height),
+  );
+
+  @override
+  bool shouldRelayout(_ContextMenuLayout oldDelegate) =>
+      anchor != oldDelegate.anchor;
 }
 
 class ContextMenuButton extends StatelessWidget {

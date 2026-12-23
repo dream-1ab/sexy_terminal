@@ -19,6 +19,9 @@ pub struct ScreenPatch {
     pub changed_rows: Vec<ChangedRow>,
     /// Zero-based cursor position and visibility after applying the patch.
     pub cursor: Cursor,
+    pub mouse: (vt100::MouseProtocolMode, vt100::MouseProtocolEncoding),
+    pub history_drop: usize,
+    pub history_rows: Vec<Arc<[Option<vt100::Cell>]>>,
 }
 
 pub struct ChangedRow {
@@ -60,6 +63,8 @@ pub(crate) struct ScreenState {
     cursor: Cursor,
     alternate: bool,
     dimensions: (u16, u16),
+    mouse: (vt100::MouseProtocolMode, vt100::MouseProtocolEncoding),
+    history: (u64, usize, usize),
 }
 
 impl ScreenState {
@@ -75,6 +80,8 @@ impl ScreenState {
             cursor: cursor(screen),
             alternate: screen.alternate_screen(),
             dimensions,
+            history: screen.primary_history_position(),
+            mouse: mouse(screen),
             parser,
         }
     }
@@ -90,8 +97,19 @@ impl ScreenState {
         let screen = self.parser.screen();
         let next_dimensions = dimensions(screen);
         let next_cursor = cursor(screen);
+        let next_mouse = mouse(screen);
+        let mouse_changed = self.mouse != next_mouse;
+        self.mouse = next_mouse;
         let alternate = screen.alternate_screen();
-        if self.dimensions != next_dimensions || self.alternate != alternate {
+        let history = screen.primary_history_position();
+        let (epoch, position, retained) = history;
+        let (old_epoch, old_position, old_retained) = self.history;
+        self.history = history;
+        if self.dimensions != next_dimensions
+            || self.alternate != alternate
+            || old_epoch != epoch
+            || position < old_position
+        {
             self.dimensions = next_dimensions;
             self.alternate = alternate;
             self.cursor = next_cursor;
@@ -118,7 +136,20 @@ impl ScreenState {
                 });
             }
         }
-        if changed_rows.is_empty() && self.cursor == next_cursor {
+        let added = (position - old_position).min(retained);
+        let history_drop = old_retained.saturating_sub(retained - added);
+        let history_rows = screen
+            .buffer_rows(false)
+            .skip(retained - added)
+            .take(added)
+            .map(|row| row.map(|cell| cell.cloned()).collect())
+            .collect();
+        if changed_rows.is_empty()
+            && self.cursor == next_cursor
+            && added == 0
+            && history_drop == 0
+            && !mouse_changed
+        {
             return None;
         }
         let base_revision = self.revision;
@@ -129,6 +160,9 @@ impl ScreenState {
             revision: self.revision,
             changed_rows,
             cursor: next_cursor,
+            mouse: next_mouse,
+            history_drop,
+            history_rows,
         })))
     }
 }
@@ -155,6 +189,29 @@ fn copy_row(screen: &vt100::Screen, row: u16, cols: u16) -> Arc<[vt100::Cell]> {
 mod tests {
     use super::*;
     use std::num::NonZeroU16;
+
+    #[test]
+    fn publishes_mouse_mode_changes_without_cell_changes() {
+        let size = NonZeroU16::new(4).unwrap();
+        let mut state = ScreenState::new(vt100::Parser::new_with_callbacks(
+            size,
+            size,
+            10,
+            TerminalReplies::default(),
+        ));
+        state.parser.process(b"\x1b[?1002h\x1b[?1006h");
+        let Some(ScreenUpdate::Patch(patch)) = state.update() else {
+            panic!("expected mouse mode patch");
+        };
+        assert!(patch.changed_rows.is_empty());
+        assert_eq!(
+            patch.mouse,
+            (
+                vt100::MouseProtocolMode::ButtonMotion,
+                vt100::MouseProtocolEncoding::Sgr
+            )
+        );
+    }
 
     #[test]
     fn emits_revisioned_row_and_cursor_patches_and_resets_on_buffer_switch() {
@@ -193,4 +250,13 @@ mod tests {
         assert_eq!(snapshot.revision, 3);
         assert!(snapshot.screen.alternate_screen());
     }
+}
+
+pub(super) fn mouse(
+    screen: &vt100::Screen,
+) -> (vt100::MouseProtocolMode, vt100::MouseProtocolEncoding) {
+    (
+        screen.mouse_protocol_mode(),
+        screen.mouse_protocol_encoding(),
+    )
 }

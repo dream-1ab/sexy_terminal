@@ -1,13 +1,14 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:provider/provider.dart' as app_provider;
 
 import 'window_app_shell.dart';
-import 'app_log.dart';
+import 'daemon/connection.dart';
 import 'app_state.dart';
 import 'window_navigator.dart';
 import 'ui/pages/launcher_page.dart';
@@ -25,9 +26,11 @@ WindowSpec launcherWindowSpec(AppState appState) => WindowSpec(
         onContextReady: (context) =>
             navigator.registerContext('launcher', context),
         home: LauncherPage(
-          onOpenWorkspace: (id) {
-            appState.activateWorkspace(id);
-            navigator.open(workspaceWindowSpec(appState, id));
+          onOpenWorkspace: (workspace) {
+            if (!appState.activatedWorkspaceIds.contains(workspace.id)) {
+              appState.activatedWorkspaceIds.add(workspace.id);
+            }
+            navigator.open(workspaceWindowSpec(appState, workspace));
           },
         ),
       ),
@@ -35,49 +38,21 @@ WindowSpec launcherWindowSpec(AppState appState) => WindowSpec(
   },
 );
 
-WindowSpec workspaceWindowSpec(AppState appState, String workspaceId) {
-  final profile = appState.workspaceById(workspaceId);
-  ProviderContainer? riverpodContainer;
+WindowSpec workspaceWindowSpec(AppState appState, DaemonWorkspace workspace) {
+  final id = 'workspace:${workspace.id}';
   return WindowSpec(
-    id: 'workspace:$workspaceId',
-    title: profile?.name ?? 'Workspace',
+    id: id,
+    title: workspace.name,
     size: const Size(1200, 800),
-    onClosed: () {
-      riverpodContainer?.dispose();
-      appState.deactivateWorkspace(workspaceId);
-    },
+    onClosed: () => appState.activatedWorkspaceIds.remove(workspace.id),
     builder: (context) {
       final navigator = WindowNavigator.of(context);
-      final container = riverpodContainer ??= ProviderContainer();
       return app_provider.ChangeNotifierProvider.value(
         value: appState,
-        child: UncontrolledProviderScope(
-          container: container,
-          child: app_provider.ListenableProvider<WorkspaceRuntimeState>(
-            create: (_) => WorkspaceRuntimeState(
-              appState: appState,
-              workspaceId: workspaceId,
-            ),
-            dispose: (_, runtime) {
-              appLog(
-                AppLogTag.workspace,
-                'Scheduling next-frame disposal for workspace runtime '
-                '${runtime.workspaceId}.',
-              );
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                appLog(
-                  AppLogTag.workspace,
-                  'Running scheduled workspace runtime disposal for '
-                  '${runtime.workspaceId}.',
-                );
-                runtime.dispose();
-              });
-            },
-            child: SexyTerminalApp(
-              onContextReady: (context) =>
-                  navigator.registerContext('workspace:$workspaceId', context),
-              home: TerminalWorkspacePage(workspaceId: workspaceId),
-            ),
+        child: SexyTerminalApp(
+          onContextReady: (context) => navigator.registerContext(id, context),
+          home: ProviderScope(
+            child: TerminalWorkspacePage(workspace: workspace),
           ),
         ),
       );
@@ -90,6 +65,7 @@ Future<void> requestApplicationQuit(
   AppState appState,
 ) async {
   if (appState.activatedWorkspaceIds.isEmpty) {
+    await appState.closeConnections();
     await ServicesBinding.instance.exitApplication(AppExitType.required);
     return;
   }
@@ -116,6 +92,7 @@ Future<void> requestApplicationQuit(
     ),
   );
   if (confirmed == true) {
+    await appState.closeConnections();
     await ServicesBinding.instance.exitApplication(AppExitType.required);
   }
 }

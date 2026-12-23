@@ -3,215 +3,51 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_pty/flutter_pty.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
 
-import 'app_log.dart';
-import 'profile_models.dart';
-import 'profile_store.dart';
-import 'theme_presets.dart';
-import 'terminal_appearance.dart';
+import 'package:grpc/grpc.dart' show GrpcError, StatusCode;
 
-class TerminalSession {
-  TerminalSession({
-    required ThemePresetStore themeStore,
-    Map<String, String>? environment,
-    SessionProfile? profile,
-    TerminalTheme? resolvedTheme,
-    bool followsGlobalTheme = true,
-    TerminalAppearanceProfile? resolvedAppearance,
-  }) : terminal = Terminal(maxLines: 10000),
-       controller = TerminalController(),
-       theme = ValueNotifier(
-         (resolvedAppearance?.theme ??
-             resolvedTheme ??
-             profile?.terminalTheme ??
-             themeStore.globalTheme),
-       ),
-       appearance = ValueNotifier(
-         resolvedAppearance ??
-             TerminalAppearanceProfile(
-               theme:
-                   resolvedTheme ??
-                   profile?.terminalTheme ??
-                   themeStore.globalTheme,
-             ),
-       ),
-       _themeStore = themeStore {
-    if (followsGlobalTheme) {
-      _themeStore.addListener(_updateFromGlobalTheme);
-    }
-    final shell =
-        profile?.shell ??
-        Platform.environment['SHELL'] ??
-        (Platform.isWindows ? 'cmd.exe' : 'bash');
-    try {
-      pty = Pty.start(
-        shell,
-        environment: environment,
-        workingDirectory: profile?.workingDirectory ?? environment?['HOME'],
-        columns: terminal.viewWidth,
-        rows: terminal.viewHeight,
-      );
-      appLog(
-        AppLogTag.terminal,
-        'Started terminal session ${profile?.id ?? '(unnamed)'} '
-        'with ${profile?.startupCommands.length ?? 0} startup command(s).',
-      );
-    } catch (error, stackTrace) {
-      appLog(
-        AppLogTag.error,
-        'Failed to start terminal session ${profile?.id ?? '(unnamed)'}.',
-        error: error,
-        stackTrace: stackTrace,
-      );
-      rethrow;
-    }
-    _outputSubscription = pty.output
-        .cast<List<int>>()
-        .transform(utf8.decoder)
-        .listen(
-          (data) {
-            if (!_disposed) terminal.write(data);
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            appLog(
-              AppLogTag.error,
-              'Terminal output stream failed for ${profile?.id ?? '(unnamed)'}.',
-              error: error,
-              stackTrace: stackTrace,
-            );
-          },
-        );
-    unawaited(
-      pty.exitCode.then(
-        (code) {
-          appLog(
-            AppLogTag.terminal,
-            'Terminal session ${profile?.id ?? '(unnamed)'} exited with code $code.',
-          );
-          if (!_disposed) terminal.write('\r\n[process exited: $code]\r\n');
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          appLog(
-            AppLogTag.error,
-            'Could not read exit status for ${profile?.id ?? '(unnamed)'}.',
-            error: error,
-            stackTrace: stackTrace,
-          );
-        },
+import 'daemon/connection.dart';
+import 'daemon/generated/terminal.pbgrpc.dart';
+import 'terminal_appearance.dart';
+import 'theme_presets.dart';
+
+class ConnectionGroup {
+  ConnectionGroup(this.profile);
+  final ConnectionProfile profile;
+  DaemonConnection? connection;
+  SessionList? listing;
+  String? error;
+  bool loading = false;
+  StreamSubscription<ChangeNotice>? updates;
+  int listingVersion = 0;
+
+  Iterable<DaemonWorkspace> get workspaces {
+    final connection = this.connection;
+    final listing = this.listing;
+    if (connection == null || listing == null) return [];
+    return listing.workspaces.map(
+      (name) => DaemonWorkspace(
+        connection,
+        name,
+        listing.sessions
+            .where((session) => session.session.workspace == name)
+            .toList(),
       ),
     );
-    terminal.onOutput = (data) => pty.write(utf8.encode(data));
-    terminal.onResize = (width, height, _, __) => pty.resize(height, width);
-    if (profile != null && profile.startupCommands.isNotEmpty) {
-      unawaited(_runStartupCommands(profile.id, profile.startupCommands));
-    }
-  }
-
-  final Terminal terminal;
-  final TerminalController controller;
-  final ValueNotifier<TerminalTheme> theme;
-  final ValueNotifier<TerminalAppearanceProfile> appearance;
-  final ThemePresetStore _themeStore;
-  late final Pty pty;
-  late final StreamSubscription<String> _outputSubscription;
-  var _disposed = false;
-  var _terminated = false;
-
-  void updateTheme(TerminalTheme value) {
-    theme.value = value;
-    appearance.value = appearance.value.copyWith(theme: value);
-  }
-
-  void updateAppearance(TerminalAppearanceProfile value) {
-    appearance.value = value;
-    theme.value = value.theme;
-  }
-
-  void writeText(String text) {
-    if (_disposed) return;
-    pty.write(utf8.encode(text));
-  }
-
-  void _updateFromGlobalTheme() {
-    if (!_disposed) updateAppearance(_themeStore.globalAppearance);
-  }
-
-  Future<void> _runStartupCommands(
-    String sessionId,
-    List<String> commands,
-  ) async {
-    try {
-      appLog(
-        AppLogTag.terminal,
-        'Running ${commands.length} startup command(s) for $sessionId.',
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      for (final command in commands) {
-        if (_disposed) {
-          appLog(
-            AppLogTag.terminal,
-            'Stopped startup commands for disposed session $sessionId.',
-          );
-          return;
-        }
-        pty.write(utf8.encode('$command\n'));
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      }
-      appLog(AppLogTag.terminal, 'Finished startup commands for $sessionId.');
-    } catch (error, stackTrace) {
-      appLog(
-        AppLogTag.error,
-        'Startup commands failed for terminal session $sessionId.',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
-  }
-
-  void terminate() {
-    if (_terminated) return;
-    _terminated = true;
-    final processId = pty.pid;
-    final terminated = Platform.isWindows
-        ? pty.kill()
-        : Process.killPid(-processId, ProcessSignal.sigterm);
-    if (!terminated) {
-      pty.kill();
-    }
-    appLog(
-      AppLogTag.terminal,
-      'Terminated terminal process ${Platform.isWindows ? processId : '-$processId'} '
-      '(${terminated ? 'SIGTERM sent' : 'falling back to session leader'}).',
-    );
-  }
-
-  void dispose() {
-    if (_disposed) return;
-    _disposed = true;
-    appLog(AppLogTag.terminal, 'Disposing terminal session.');
-    terminate();
-    terminal.onOutput = null;
-    terminal.onResize = null;
-    unawaited(_outputSubscription.cancel());
-    controller.dispose();
-    _themeStore.removeListener(_updateFromGlobalTheme);
-    theme.dispose();
-    appearance.dispose();
   }
 }
 
 class AppState extends ChangeNotifier {
-  AppState({ProfileStore? profileStore, ThemePresetStore? themeStore})
-    : _profileStore = profileStore ?? ProfileStore(),
-      _themeStore = themeStore ?? ThemePresetStore.instance;
-
-  final ProfileStore _profileStore;
-  final ThemePresetStore _themeStore;
-  Map<String, String> _ptyEnvironment = {};
-  List<WorkspaceProfile> profiles = [];
+  final _themeStore = ThemePresetStore.instance;
+  final connections = <ConnectionGroup>[];
   final activatedWorkspaceIds = <String>[];
+  late File _saved;
+  File? _layoutFile;
+  final _layouts = <String, Map<String, dynamic>>{};
+  Future<void> _layoutWrite = Future.value();
+  bool _closing = false;
 
   List<TerminalThemePreset> get themePresets => _themeStore.presets;
   TerminalTheme get globalTheme => _themeStore.globalTheme;
@@ -221,40 +57,255 @@ class AppState extends ChangeNotifier {
 
   Future<void> initialize() async {
     await _themeStore.initialize();
-    _ptyEnvironment = await _resolvePtyEnvironment();
-    await loadProfiles();
-  }
-
-  Map<String, String> get ptyEnvironment => _ptyEnvironment;
-
-  Future<Map<String, String>> _resolvePtyEnvironment() async {
-    final environment = <String, String>{...Platform.environment};
-    final shell = environment['SHELL'];
-    if (Platform.isMacOS && shell != null && shell.isNotEmpty) {
+    final directory = await getApplicationSupportDirectory();
+    _saved = File('${directory.path}/daemon_connections.json');
+    final layoutFile = _layoutFile = File(
+      '${directory.path}/daemon_dock_layouts.json',
+    );
+    if (await layoutFile.exists()) {
       try {
-        final result = await Process.run(shell, [
-          '-l',
-          '-c',
-          'printf %s "\$PATH"',
-        ]);
-        final path = result.stdout.toString().trim();
-        if (result.exitCode == 0 && path.isNotEmpty) {
-          environment['PATH'] = path;
-          appLog(
-            AppLogTag.workspace,
-            'Resolved login-shell PATH for terminal sessions.',
-          );
+        final layouts =
+            jsonDecode(await layoutFile.readAsString()) as Map<String, dynamic>;
+        for (final entry in layouts.entries) {
+          if (entry.value is Map<String, dynamic>)
+            _layouts[entry.key] = entry.value;
         }
-      } catch (error, stackTrace) {
-        appLog(
-          AppLogTag.error,
-          'Could not resolve login-shell environment; using process environment.',
-          error: error,
-          stackTrace: stackTrace,
-        );
+      } on FormatException catch (error) {
+        debugPrint('Could not read dock layouts: $error');
       }
     }
-    return environment;
+    if (await _saved.exists()) {
+      final entries = jsonDecode(await _saved.readAsString()) as List;
+      connections.addAll(
+        entries.map(
+          (entry) => ConnectionGroup(
+            ConnectionProfile.fromJson((entry as Map).cast<String, dynamic>()),
+          ),
+        ),
+      );
+    }
+    if (!connections.any((group) => !group.profile.remote)) {
+      var label = 'Localhost';
+      for (
+        var suffix = 2;
+        connections.any((group) => group.profile.label == label);
+        suffix++
+      ) {
+        label = 'Localhost ($suffix)';
+      }
+      connections.insert(
+        0,
+        ConnectionGroup(ConnectionProfile(label, 'sexy_terminald')),
+      );
+    }
+    for (final group in connections) {
+      unawaited(refresh(group));
+    }
+  }
+
+  Future<void> addConnection(
+    ConnectionProfile profile, {
+    ConnectionGroup? replacing,
+    void Function(String)? onProgress,
+    Future<bool> Function(String?)? confirmUpload,
+  }) async {
+    if (replacing != null) _ensureEditable(replacing);
+    if (connections.any(
+      (group) => group != replacing && group.profile.label == profile.label,
+    )) {
+      throw ArgumentError('A connection already uses this label');
+    }
+    final connection = DaemonConnection(profile);
+    final previous = replacing?.connection;
+    var stoppedForwards = false;
+    try {
+      final listing = await connection.connect(
+        startForwards: previous == null,
+        onProgress: onProgress,
+        confirmUpload: confirmUpload,
+      );
+      if (_closing) {
+        await connection.close();
+        return;
+      }
+      if (replacing != null) _ensureEditable(replacing);
+      final group = ConnectionGroup(profile)
+        ..connection = connection
+        ..listing = listing;
+      final updated = [...connections];
+      if (replacing == null) {
+        updated.add(group);
+      } else {
+        updated[updated.indexOf(replacing)] = group;
+      }
+      if (previous != null) {
+        stoppedForwards = true;
+        await previous.stopPortForwarding();
+        await connection.startPortForwarding();
+      }
+      await _saveConnections(updated);
+      connections
+        ..clear()
+        ..addAll(updated);
+      if (replacing != null) await _disconnect(replacing);
+      group.updates = _watch(group, connection);
+      notifyListeners();
+    } catch (error) {
+      await connection.close();
+      String? restoreError;
+      if (stoppedForwards) {
+        try {
+          await previous!.startPortForwarding();
+        } catch (failure) {
+          restoreError = 'Could not restore previous SSH forwards: $failure';
+        }
+      }
+      throw StateError(
+        [error.toString(), ?connection.relayError, ?restoreError].join('\n'),
+      );
+    }
+  }
+
+  Future<void> removeConnection(ConnectionGroup group) async {
+    _ensureEditable(group);
+    final updated = connections.where((item) => item != group).toList();
+    await _saveConnections(updated);
+    connections.remove(group);
+    await _disconnect(group);
+    notifyListeners();
+  }
+
+  void _ensureEditable(ConnectionGroup group) {
+    if (!connections.contains(group) || group.loading) {
+      throw StateError('Wait for the connection to finish updating.');
+    }
+    if (activatedWorkspaceIds.any(
+      (id) => (jsonDecode(id) as List).first == group.profile.label,
+    )) {
+      throw StateError('Close this connection’s workspace windows first.');
+    }
+  }
+
+  Future<void> _saveConnections(List<ConnectionGroup> groups) async {
+    await _saved.parent.create(recursive: true);
+    final temporary = await File('${_saved.path}.tmp').writeAsString(
+      jsonEncode(groups.map((group) => group.profile.toJson()).toList()),
+    );
+    await temporary.rename(_saved.path);
+  }
+
+  Future<void> _disconnect(ConnectionGroup group) async {
+    await group.updates?.cancel();
+    await group.connection?.close();
+  }
+
+  Future<void> refresh(ConnectionGroup group) async {
+    if (group.loading || _closing || !connections.contains(group)) return;
+    group.loading = true;
+    group.error = null;
+    notifyListeners();
+    final connection = group.connection ?? DaemonConnection(group.profile);
+    try {
+      if (group.connection != null && group.updates == null) {
+        await connection.checkCompatibility();
+      }
+      var version = group.listingVersion;
+      var listing = group.connection == null
+          ? await connection.connect()
+          : await connection.list();
+      if (_closing || !connections.contains(group)) {
+        await connection.close();
+        return;
+      }
+      group.connection = connection;
+      group.updates ??= _watch(group, connection);
+      while (!_closing && group.listingVersion != version) {
+        version = group.listingVersion;
+        listing = await connection.list();
+      }
+      if (!_closing) group.listing = listing;
+    } catch (error) {
+      group.error = [error.toString(), ?connection.relayError].join('\n');
+      if (group.connection == null) await connection.close();
+    } finally {
+      group.loading = false;
+      if (!_closing) notifyListeners();
+    }
+  }
+
+  StreamSubscription<ChangeNotice> _watch(
+    ConnectionGroup group,
+    DaemonConnection connection,
+  ) {
+    void disconnected(String message) {
+      group.updates = null;
+      if (_closing || !connections.contains(group)) return;
+      group.error = message;
+      notifyListeners();
+    }
+
+    return connection.client
+        .watchChanges(Empty())
+        .listen(
+          (_) {
+            if (_closing) return;
+            group.listingVersion++;
+            if (!group.loading) unawaited(refresh(group));
+          },
+          onError: (Object error) {
+            if (error is GrpcError && error.code == StatusCode.unimplemented) {
+              disconnected(
+                'The running daemon does not support live status. '
+                'Update the daemon executable, then run '
+                '${connection.restartCommand} and reconnect.',
+              );
+            } else {
+              disconnected('Live status unavailable: $error');
+            }
+          },
+          onDone: () => disconnected('Connection closed'),
+          cancelOnError: true,
+        );
+  }
+
+  Future<void> refreshConnection(DaemonConnection connection) async {
+    final group = connections
+        .where((group) => group.connection == connection)
+        .firstOrNull;
+    if (group != null) await refresh(group);
+  }
+
+  Map<String, dynamic>? dockLayout(String workspaceId) => _layouts[workspaceId];
+
+  void saveDockLayout(String workspaceId, Map<String, dynamic>? layout) {
+    if (layout == null) {
+      _layouts.remove(workspaceId);
+    } else {
+      _layouts[workspaceId] = layout;
+    }
+    final file = _layoutFile;
+    if (file == null) return;
+    _layoutWrite = _layoutWrite
+        .then((_) async {
+          await file.parent.create(recursive: true);
+          final temporary = await File('${file.path}.tmp')
+              .writeAsString(jsonEncode(_layouts));
+          await temporary.rename(file.path);
+        })
+        .catchError((Object error) {
+          debugPrint('Could not save dock layouts: $error');
+        });
+  }
+
+  Future<void> closeConnections() async {
+    _closing = true;
+    await Future.wait(
+      connections.map((group) async => group.updates?.cancel()),
+    );
+    await _layoutWrite;
+    await Future.wait(
+      connections.map((group) async => group.connection?.close()),
+    );
   }
 
   Future<void> selectGlobalTheme(String presetId) async {
@@ -267,185 +318,5 @@ class AppState extends ChangeNotifier {
   ) async {
     await _themeStore.updateGlobalAppearance(appearance);
     notifyListeners();
-  }
-
-  TerminalTheme resolveTheme({
-    TerminalTheme? sessionTheme,
-    TerminalTheme? workspaceTheme,
-  }) => _themeStore.resolveTheme(
-    sessionTheme: sessionTheme,
-    workspaceTheme: workspaceTheme,
-  );
-
-  TerminalAppearanceProfile resolveAppearance({
-    TerminalAppearanceProfile? sessionAppearance,
-    TerminalAppearanceProfile? workspaceAppearance,
-    TerminalTheme? sessionTheme,
-    TerminalTheme? workspaceTheme,
-  }) => _themeStore.resolveAppearance(
-    sessionAppearance: sessionAppearance,
-    workspaceAppearance: workspaceAppearance,
-    sessionTheme: sessionTheme,
-    workspaceTheme: workspaceTheme,
-  );
-
-  Future<void> saveProfile(WorkspaceProfile profile) =>
-      _profileStore.saveProfile(profile);
-
-  Future<void> flushProfile(WorkspaceProfile profile) =>
-      _profileStore.flushProfile(profile);
-
-  Future<void> deleteProfile(String id) => _profileStore.deleteProfile(id);
-
-  WorkspaceProfile? workspaceById(String id) {
-    for (final profile in profiles) {
-      if (profile.id == id) return profile;
-    }
-    return null;
-  }
-
-  void activateWorkspace(String id) {
-    if (activatedWorkspaceIds.contains(id)) return;
-    activatedWorkspaceIds.add(id);
-    notifyListeners();
-  }
-
-  void deactivateWorkspace(String id) {
-    if (!activatedWorkspaceIds.remove(id)) return;
-    notifyListeners();
-  }
-
-  void removeProfile(WorkspaceProfile profile) {
-    profiles = [...profiles]..remove(profile);
-    notifyListeners();
-  }
-
-  void saveProfileInMemory(WorkspaceProfile profile) {
-    final index = profiles.indexWhere((item) => item.id == profile.id);
-    if (index < 0) return;
-    profiles = [...profiles]..[index] = profile;
-    notifyListeners();
-  }
-
-  Future<void> loadProfiles() async {
-    profiles = await _profileStore.loadProfiles();
-    notifyListeners();
-    appLog(AppLogTag.workspace, 'Loaded workspace profile list.');
-  }
-
-  Future<WorkspaceProfile> createDefaultProfile() async {
-    final profile = WorkspaceProfile(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      name: 'Default workspace',
-      sessions: [
-        SessionProfile(
-          id: 'terminal-1',
-          name: 'Terminal 1',
-          shell: SessionProfile.defaultShell,
-        ),
-      ],
-    );
-    await saveProfile(profile);
-    profiles = [...profiles, profile];
-    notifyListeners();
-    appLog(
-      AppLogTag.workspace,
-      'Created default workspace profile (${profile.id}).',
-    );
-    return profile;
-  }
-
-  Future<WorkspaceProfile> duplicateProfile(WorkspaceProfile source) async {
-    final profileId = DateTime.now().microsecondsSinceEpoch.toString();
-    final profile = WorkspaceProfile(
-      id: profileId,
-      name: '${source.name} copy',
-      sessions: List.generate(source.sessions.length, (index) {
-        final session = source.sessions[index];
-        return SessionProfile(
-          id: '$profileId-session-${index + 1}',
-          name: session.name,
-          color: session.color,
-          icon: session.icon,
-          terminalTheme: session.terminalTheme,
-          appearance: session.appearance,
-          shell: session.shell,
-          workingDirectory: session.workingDirectory,
-          startupCommands: List.of(session.startupCommands),
-        );
-      }),
-      terminalTheme: source.terminalTheme,
-      appearance: source.appearance,
-    );
-    await saveProfile(profile);
-    profiles = [...profiles, profile];
-    notifyListeners();
-    appLog(
-      AppLogTag.workspace,
-      'Duplicated workspace profile ${source.id} as ${profile.id}.',
-    );
-    return profile;
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
-  }
-}
-
-class WorkspaceRuntimeState extends ChangeNotifier {
-  WorkspaceRuntimeState({required this.appState, required this.workspaceId});
-
-  final AppState appState;
-  final String workspaceId;
-  final sessions = <String, TerminalSession>{};
-
-  WorkspaceProfile get profile {
-    final value = appState.workspaceById(workspaceId);
-    if (value == null) {
-      throw StateError('Workspace profile $workspaceId no longer exists.');
-    }
-    return value;
-  }
-
-  TerminalSession createSession(
-    String id, {
-    SessionProfile? definition,
-    TerminalTheme? resolvedTheme,
-    bool followsGlobalTheme = true,
-    TerminalAppearanceProfile? resolvedAppearance,
-  }) {
-    appLog(
-      AppLogTag.terminal,
-      'Creating terminal session $id in workspace $workspaceId.',
-    );
-    sessions.remove(id)?.dispose();
-    final session = TerminalSession(
-      themeStore: appState._themeStore,
-      environment: appState.ptyEnvironment,
-      profile: definition,
-      resolvedTheme: resolvedTheme,
-      followsGlobalTheme: followsGlobalTheme,
-      resolvedAppearance: resolvedAppearance,
-    );
-    sessions[id] = session;
-    return session;
-  }
-
-  TerminalSession? detachSession(String id) => sessions.remove(id);
-
-  void disposeSession(String id) => detachSession(id)?.dispose();
-
-  @override
-  void dispose() {
-    appLog(
-      AppLogTag.workspace,
-      'Disposing workspace runtime $workspaceId with ${sessions.length} terminal session(s).',
-    );
-    for (final session in sessions.values) {
-      session.dispose();
-    }
-    sessions.clear();
-    super.dispose();
   }
 }

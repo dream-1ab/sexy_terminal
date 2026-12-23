@@ -1,6 +1,6 @@
 [package]
 name = "sexy_terminald"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -20,7 +20,7 @@ tokio = { version = "1.54.2", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["net", "sync"] }
 tonic = "0.14"
 tonic-prost = "0.14"
-vt100 = "0.18.1"
+vt100 = { path = "vendor/vt100" }
 
 [build-dependencies]
 protoc-bin-vendored = "3"

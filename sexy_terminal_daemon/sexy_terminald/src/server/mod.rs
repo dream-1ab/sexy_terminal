@@ -27,7 +27,7 @@ use self::{
     terminal_connection::TerminalHandle,
     terminal_input::{Direction, Key, Modifiers, TerminalCommand},
     terminal_session::TerminalSession,
-    workspace_profile::{SessionProfile, WorkspaceProfile},
+    workspace_profile::{RestartPolicy, SessionProfile, WorkspaceProfile},
 };
 
 #[derive(Default)]
@@ -45,13 +45,20 @@ struct Daemon {
     sessions: Arc<Mutex<Registry>>,
     stop: watch::Sender<bool>,
     profile_path: PathBuf,
+    changes: watch::Sender<rpc::ChangeNotice>,
 }
 
 pub async fn serve(profiles: Option<PathBuf>) -> crate::Result<()> {
+    eprintln!(
+        "Daemon PID {} binding {}",
+        std::process::id(),
+        crate::ADDRESS
+    );
     let listener = std::net::TcpListener::bind(crate::ADDRESS)?;
     listener.set_nonblocking(true)?;
     // Reserve the address until the old sessions have been fully stopped.
     let incoming = tokio::net::TcpListener::from_std(listener.try_clone()?)?;
+    eprintln!("Loading workspace configuration");
     let (profile_path, workspaces) = match profiles {
         Some(path) => {
             let workspaces = workspace_profile::load(&path)?;
@@ -59,24 +66,41 @@ pub async fn serve(profiles: Option<PathBuf>) -> crate::Result<()> {
         }
         None => workspace_profile::load_standard_config()?,
     };
-    eprintln!("Daemon listening on {}", crate::ADDRESS);
-    eprintln!("Loaded {} workspace profile(s)", workspaces.len());
-    let sessions = Arc::new(Mutex::new(registry(workspaces)));
+    eprintln!(
+        "Loaded {} workspace profile(s) from {}",
+        workspaces.len(),
+        profile_path.display()
+    );
+    eprintln!(
+        "Preparing {} auto-start session(s)",
+        workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.sessions)
+            .filter(|session| session.auto_start)
+            .count()
+    );
+    let (changes, _) = watch::channel(rpc::ChangeNotice::default());
+    let sessions = Arc::new(Mutex::new(registry(workspaces, &changes)));
     let (stop, mut stopped) = watch::channel(false);
     let daemon = Daemon {
+        changes,
         sessions: Arc::clone(&sessions),
         stop: stop.clone(),
         profile_path,
     };
     let service = TerminalDaemonServer::new(daemon);
+    eprintln!(
+        "Serving terminal, filesystem, and monitoring RPCs on {}",
+        crate::ADDRESS
+    );
     let result = tonic::transport::Server::builder()
         .add_service(service)
         .add_service(filesystem::service(stop.subscribe()))
         .add_service(monitoring::service(stop.subscribe()))
         .serve_with_incoming_shutdown(TcpListenerStream::new(incoming), async {
             tokio::select! {
-                _ = stopped.changed() => {},
-                _ = tokio::signal::ctrl_c() => { stop.send_replace(true); },
+                _ = stopped.changed() => { eprintln!("gRPC shutdown requested"); },
+                _ = tokio::signal::ctrl_c() => { eprintln!("Ctrl+C received"); stop.send_replace(true); },
             }
         })
         .await;
@@ -87,6 +111,7 @@ pub async fn serve(profiles: Option<PathBuf>) -> crate::Result<()> {
         .into_values()
         .filter_map(|entry| entry.session)
         .collect();
+    eprintln!("Stopping {} session supervisor(s)", running.len());
     for session in &running {
         session.request_stop();
     }
@@ -99,7 +124,10 @@ pub async fn serve(profiles: Option<PathBuf>) -> crate::Result<()> {
     Ok(())
 }
 
-fn registry(workspaces: Vec<WorkspaceProfile>) -> Registry {
+fn registry(
+    workspaces: Vec<WorkspaceProfile>,
+    changes: &watch::Sender<rpc::ChangeNotice>,
+) -> Registry {
     let names = workspaces
         .iter()
         .map(|profile| profile.name.clone())
@@ -110,7 +138,7 @@ fn registry(workspaces: Vec<WorkspaceProfile>) -> Registry {
             workspace.sessions.into_iter().map(move |profile| {
                 let session = profile
                     .auto_start
-                    .then(|| TerminalSession::start(profile.clone()));
+                    .then(|| TerminalSession::start(profile.clone(), changes.clone()));
                 (
                     (workspace.name.clone(), profile.name.clone()),
                     Entry { profile, session },
@@ -147,6 +175,29 @@ fn info(key: &(String, String), entry: &Entry) -> rpc::SessionInfo {
     }
 }
 
+fn session_list(registry: &Registry) -> rpc::SessionList {
+    rpc::SessionList {
+        sessions: registry
+            .entries
+            .iter()
+            .map(|(key, entry)| info(key, entry))
+            .collect(),
+        workspaces: registry.workspaces.iter().cloned().collect(),
+    }
+}
+
+pub(super) fn notify_change(
+    changes: &watch::Sender<rpc::ChangeNotice>,
+    workspace: Option<&str>,
+    session: Option<&str>,
+) {
+    changes.send_modify(|notice| {
+        notice.revision = notice.revision.wrapping_add(1);
+        notice.workspace = workspace.map(str::to_owned);
+        notice.session = session.map(str::to_owned);
+    });
+}
+
 impl Daemon {
     async fn change_session_run(
         &self,
@@ -167,8 +218,12 @@ impl Daemon {
                 .map_err(|error| Status::internal(error.to_string()))?;
         }
         if restart {
-            entry.session = Some(TerminalSession::start(entry.profile.clone()));
+            entry.session = Some(TerminalSession::start(
+                entry.profile.clone(),
+                self.changes.clone(),
+            ));
         }
+        notify_change(&self.changes, Some(&key.0), Some(&key.1));
         eprintln!(
             "{} session {:?}/{:?}",
             if restart { "Restarting" } else { "Stopped" },
@@ -176,6 +231,100 @@ impl Daemon {
             key.1
         );
         Ok(())
+    }
+
+    async fn edit_workspace(
+        &self,
+        old: Option<String>,
+        new: Option<String>,
+    ) -> Result<Response<rpc::Empty>, Status> {
+        let new = new.map(|name| name.trim().to_owned());
+        if new.as_ref().is_some_and(|name| {
+            name.is_empty() || name.contains('/') || name.chars().any(char::is_control)
+        }) {
+            return Err(Status::invalid_argument(
+                "Enter a workspace name without slashes or control characters",
+            ));
+        }
+        let mut registry = self.sessions.lock().await;
+        if old
+            .as_ref()
+            .is_some_and(|name| !registry.workspaces.contains(name))
+        {
+            return Err(Status::not_found("Unknown workspace"));
+        }
+        if old == new {
+            return Ok(Response::new(rpc::Empty {}));
+        }
+        if new
+            .as_ref()
+            .is_some_and(|name| registry.workspaces.contains(name))
+        {
+            return Err(Status::already_exists("Workspace already exists"));
+        }
+        let profiles: Vec<_> = registry
+            .workspaces
+            .iter()
+            .filter_map(|name| {
+                let destination = if Some(name) == old.as_ref() {
+                    new.as_ref()?
+                } else {
+                    name
+                };
+                Some(WorkspaceProfile {
+                    name: destination.clone(),
+                    sessions: registry
+                        .entries
+                        .iter()
+                        .filter(|((workspace, _), _)| workspace == name)
+                        .map(|(_, entry)| entry.profile.clone())
+                        .collect(),
+                })
+            })
+            .chain(
+                new.as_ref()
+                    .filter(|_| old.is_none())
+                    .map(|name| WorkspaceProfile {
+                        name: name.clone(),
+                        sessions: Vec::new(),
+                    }),
+            )
+            .collect();
+        workspace_profile::save(&self.profile_path, &profiles).map_err(|error| {
+            eprintln!("Could not save workspace profiles: {error}");
+            Status::internal("Could not save workspace profiles")
+        })?;
+        let mut stopped = Vec::new();
+        if let Some(old_name) = &old {
+            registry.workspaces.remove(old_name);
+            for (mut key, entry) in std::mem::take(&mut registry.entries) {
+                if key.0 == *old_name {
+                    if let Some(name) = &new {
+                        key.0 = name.clone();
+                    } else {
+                        if let Some(session) = entry.session {
+                            session.request_stop();
+                            stopped.push(session);
+                        }
+                        continue;
+                    }
+                }
+                registry.entries.insert(key, entry);
+            }
+        }
+        if let Some(name) = &new {
+            registry.workspaces.insert(name.clone());
+        }
+        drop(registry);
+        notify_change(&self.changes, new.as_deref().or(old.as_deref()), None);
+        eprintln!("Workspace changed: {old:?} -> {new:?}");
+        for session in stopped {
+            session
+                .join()
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?;
+        }
+        Ok(Response::new(rpc::Empty {}))
     }
 
     fn persist_change(
@@ -218,6 +367,29 @@ impl Daemon {
     }
 }
 
+fn settings(session: rpc::SessionRef, profile: &SessionProfile) -> rpc::SessionSettings {
+    use rpc::session_settings::Restart;
+    let (restart, delay_ms) = match profile.restart {
+        RestartPolicy::Never => (Restart::Never, 0),
+        RestartPolicy::OnFailure { delay_ms } => (Restart::OnFailure, delay_ms),
+        RestartPolicy::Always { delay_ms } => (Restart::Always, delay_ms),
+    };
+    rpc::SessionSettings {
+        session: Some(session),
+        program: profile.program.clone(),
+        args: profile.args.clone(),
+        working_directory: profile
+            .working_directory
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        environment: profile.environment.clone().into_iter().collect(),
+        startup_input: profile.startup_input.clone(),
+        auto_start: profile.auto_start,
+        restart: restart.into(),
+        delay_ms,
+    }
+}
+
 #[tonic::async_trait]
 impl TerminalDaemon for Daemon {
     type AttachStream = ReceiverStream<Result<rpc::ScreenUpdate, Status>>;
@@ -225,6 +397,7 @@ impl TerminalDaemon for Daemon {
     async fn status(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::DaemonStatus>, Status> {
         Ok(Response::new(rpc::DaemonStatus {
             profiles: Some(self.profile_path.to_string_lossy().into_owned()),
+            version: crate::VERSION.into(),
         }))
     }
 
@@ -233,17 +406,60 @@ impl TerminalDaemon for Daemon {
         Ok(Response::new(rpc::Empty {}))
     }
 
+    async fn create_workspace(
+        &self,
+        request: Request<rpc::WorkspaceRef>,
+    ) -> Result<Response<rpc::Empty>, Status> {
+        self.edit_workspace(None, Some(request.into_inner().name))
+            .await
+    }
+
+    async fn rename_workspace(
+        &self,
+        request: Request<rpc::RenameWorkspaceRequest>,
+    ) -> Result<Response<rpc::Empty>, Status> {
+        let request = request.into_inner();
+        self.edit_workspace(Some(request.name), Some(request.new_name))
+            .await
+    }
+
+    async fn delete_workspace(
+        &self,
+        request: Request<rpc::WorkspaceRef>,
+    ) -> Result<Response<rpc::Empty>, Status> {
+        self.edit_workspace(Some(request.into_inner().name), None)
+            .await
+    }
+
     async fn list(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::SessionList>, Status> {
-        let registry = self.sessions.lock().await;
-        let sessions = registry
-            .entries
-            .iter()
-            .map(|(key, entry)| info(key, entry))
-            .collect();
-        Ok(Response::new(rpc::SessionList {
-            sessions,
-            workspaces: registry.workspaces.iter().cloned().collect(),
-        }))
+        Ok(Response::new(session_list(&*self.sessions.lock().await)))
+    }
+
+    type WatchChangesStream = ReceiverStream<Result<rpc::ChangeNotice, Status>>;
+
+    async fn watch_changes(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<Self::WatchChangesStream>, Status> {
+        let (tx, rx) = mpsc::channel(1);
+        let mut changes = self.changes.subscribe();
+        let mut stop = self.stop.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|stopping| *stopping) => {},
+                _ = tx.closed() => {},
+                _ = async {
+                    loop {
+                        let notice = changes.borrow_and_update().clone();
+                        if tx.send(Ok(notice)).await.is_err() || changes.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                } => {}
+            }
+        });
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     async fn create(
@@ -282,12 +498,16 @@ impl TerminalDaemon for Daemon {
         };
         self.persist_change(&sessions, &key, Some(&profile))?;
         let entry = Entry {
-            session: Some(TerminalSession::start(profile.clone())),
+            session: Some(TerminalSession::start(
+                profile.clone(),
+                self.changes.clone(),
+            )),
             profile,
         };
         let result = info(&key, &entry);
         eprintln!("Created session {:?}/{:?}", key.0, key.1);
         sessions.workspaces.insert(key.0.clone());
+        notify_change(&self.changes, Some(&key.0), Some(&key.1));
         sessions.entries.insert(key, entry);
         Ok(Response::new(result))
     }
@@ -308,6 +528,49 @@ impl TerminalDaemon for Daemon {
         Ok(Response::new(rpc::Empty {}))
     }
 
+    async fn rename_session(
+        &self,
+        request: Request<rpc::RenameSessionRequest>,
+    ) -> Result<Response<rpc::SessionInfo>, Status> {
+        let request = request.into_inner();
+        let key = session_key(
+            request
+                .session
+                .ok_or_else(|| Status::invalid_argument("Session is required"))?,
+        )?;
+        let name = request.new_name.trim().to_owned();
+        if name.is_empty() || name.contains('/') || name.chars().any(char::is_control) {
+            return Err(Status::invalid_argument(
+                "Enter a session name without slashes or control characters",
+            ));
+        }
+        let mut registry = self.sessions.lock().await;
+        let entry = registry
+            .entries
+            .get(&key)
+            .ok_or_else(|| Status::not_found("Unknown session"))?;
+        if name == key.1 {
+            return Ok(Response::new(info(&key, entry)));
+        }
+        let new_key = (key.0.clone(), name);
+        if registry.entries.contains_key(&new_key) {
+            return Err(Status::already_exists("Session already exists"));
+        }
+        let mut profile = entry.profile.clone();
+        profile.name.clone_from(&new_key.1);
+        self.persist_change(&registry, &key, Some(&profile))?;
+        let mut entry = registry
+            .entries
+            .remove(&key)
+            .expect("Session exists under registry lock");
+        entry.profile = profile;
+        let result = info(&new_key, &entry);
+        registry.entries.insert(new_key.clone(), entry);
+        notify_change(&self.changes, Some(&new_key.0), Some(&new_key.1));
+        eprintln!("Renamed session {:?}/{:?} to {:?}", key.0, key.1, new_key.1);
+        Ok(Response::new(result))
+    }
+
     async fn remove(
         &self,
         request: Request<rpc::SessionRef>,
@@ -324,6 +587,7 @@ impl TerminalDaemon for Daemon {
                 .remove(&key)
                 .expect("Session exists under registry lock")
         };
+        notify_change(&self.changes, Some(&key.0), Some(&key.1));
         if let Some(session) = entry.session {
             session.request_stop();
             session
@@ -333,6 +597,133 @@ impl TerminalDaemon for Daemon {
         }
         eprintln!("Removed session {:?}/{:?}", key.0, key.1);
         Ok(Response::new(rpc::Empty {}))
+    }
+
+    async fn get_session_profile(
+        &self,
+        request: Request<rpc::SessionRef>,
+    ) -> Result<Response<rpc::SessionSettings>, Status> {
+        let session = request.into_inner();
+        let key = session_key(session.clone())?;
+        let registry = self.sessions.lock().await;
+        let entry = registry
+            .entries
+            .get(&key)
+            .ok_or_else(|| Status::not_found("Unknown session"))?;
+        Ok(Response::new(settings(session, &entry.profile)))
+    }
+
+    async fn update_session_profile(
+        &self,
+        request: Request<rpc::SessionSettings>,
+    ) -> Result<Response<rpc::SessionSettings>, Status> {
+        use rpc::session_settings::Restart;
+        let request = request.into_inner();
+        let session = request
+            .session
+            .ok_or_else(|| Status::invalid_argument("Session is required"))?;
+        let key = session_key(session.clone())?;
+        let restart = match Restart::try_from(request.restart)
+            .map_err(|_| Status::invalid_argument("Invalid restart policy"))?
+        {
+            Restart::Never => RestartPolicy::Never,
+            Restart::OnFailure => RestartPolicy::OnFailure {
+                delay_ms: request.delay_ms,
+            },
+            Restart::Always => RestartPolicy::Always {
+                delay_ms: request.delay_ms,
+            },
+        };
+        if request
+            .startup_input
+            .iter()
+            .any(|line| line.contains(['\r', '\n']))
+        {
+            return Err(Status::invalid_argument(
+                "Startup input entries must be single lines",
+            ));
+        }
+        let mut registry = self.sessions.lock().await;
+        let entry = registry
+            .entries
+            .get(&key)
+            .ok_or_else(|| Status::not_found("Unknown session"))?;
+        let profile = SessionProfile {
+            id: entry.profile.id.clone(),
+            name: entry.profile.name.clone(),
+            program: request.program,
+            args: request.args,
+            working_directory: request.working_directory.map(PathBuf::from),
+            environment: request.environment.into_iter().collect(),
+            startup_input: request.startup_input,
+            auto_start: request.auto_start,
+            restart,
+        };
+        self.persist_change(&registry, &key, Some(&profile))?;
+        registry.entries.get_mut(&key).unwrap().profile = profile.clone();
+        notify_change(&self.changes, Some(&key.0), Some(&key.1));
+        eprintln!("Updated saved profile {:?}/{:?}", key.0, key.1);
+        Ok(Response::new(settings(session, &profile)))
+    }
+
+    async fn get_scrollback(
+        &self,
+        request: Request<rpc::ScrollbackRequest>,
+    ) -> Result<Response<rpc::ScrollbackPage>, Status> {
+        let request = request.into_inner();
+        let key = session_key(
+            request
+                .session
+                .ok_or_else(|| Status::invalid_argument("Session is required"))?,
+        )?;
+        let handle = {
+            let registry = self.sessions.lock().await;
+            registry
+                .entries
+                .get(&key)
+                .ok_or_else(|| Status::not_found("Unknown session"))?
+                .session
+                .as_ref()
+                .and_then(|session| {
+                    session
+                        .active
+                        .borrow()
+                        .as_ref()
+                        .map(|(_, handle)| handle.clone())
+                })
+        }
+        .ok_or_else(|| Status::failed_precondition("Session is stopped"))?;
+        let mut screen = (*handle.snapshot().screen).clone();
+        let total = screen.scrollback_len() as u32;
+        let offset = request.offset.min(total);
+        let limit = if request.limit == 0 {
+            50
+        } else {
+            request.limit.min(100)
+        };
+        let count = limit.min(total - offset);
+        let (height, cols) = screen.size();
+        let mut rows = Vec::with_capacity(count as usize);
+        let mut remaining = count;
+        while remaining > 0 {
+            screen.set_scrollback((offset + remaining) as usize);
+            let visible = remaining.min(u32::from(height.get()));
+            for row in 0..visible as u16 {
+                rows.push(rpc::Row {
+                    index: rows.len() as u32,
+                    cells: (0..cols.get())
+                        .filter_map(|col| screen.cell(row, col))
+                        .map(cell)
+                        .collect(),
+                });
+            }
+            remaining -= visible;
+        }
+        Ok(Response::new(rpc::ScrollbackPage {
+            rows,
+            total_rows: total,
+            next_offset: offset + count,
+        }))
     }
 
     async fn attach(
@@ -346,6 +737,7 @@ impl TerminalDaemon for Daemon {
             first = tokio::time::timeout(std::time::Duration::from_secs(5), incoming.message()) =>
                 first.map_err(|_| Status::deadline_exceeded("Session selection timed out"))??,
         };
+        let full_buffers = first.as_ref().is_some_and(|message| message.full_buffers);
         let Some(Input::Session(session)) = first.and_then(|message| message.request) else {
             return Err(Status::invalid_argument(
                 "The first attach message must select a session",
@@ -363,7 +755,10 @@ impl TerminalDaemon for Daemon {
                 .as_ref()
                 .is_none_or(TerminalSession::is_finished)
             {
-                entry.session = Some(TerminalSession::start(entry.profile.clone()));
+                entry.session = Some(TerminalSession::start(
+                    entry.profile.clone(),
+                    self.changes.clone(),
+                ));
             }
             entry.session.as_ref().unwrap().active.clone()
         };
@@ -373,7 +768,7 @@ impl TerminalDaemon for Daemon {
             tokio::select! {
                 _ = stop.wait_for(|stopping| *stopping) => {},
                 _ = tx.closed() => {},
-                result = attachment(active, incoming, &tx) => {
+                result = attachment(active, incoming, &tx, full_buffers) => {
                     if let Err(status) = result { let _ = tx.try_send(Err(status)); }
                 }
             }
@@ -387,6 +782,7 @@ async fn attachment(
     mut active: watch::Receiver<Option<(u64, TerminalHandle)>>,
     mut incoming: tonic::Streaming<rpc::AttachRequest>,
     tx: &mpsc::Sender<Result<rpc::ScreenUpdate, Status>>,
+    full_buffers: bool,
 ) -> Result<(), Status> {
     loop {
         let current = active
@@ -397,7 +793,7 @@ async fn attachment(
         let (generation, handle) = current.unwrap();
         let (initial, mut updates) = handle.subscribe();
         let mut revision = initial.revision;
-        if tx.send(Ok(snapshot(generation, initial))).await.is_err() {
+        if !send_snapshot(tx, generation, initial, full_buffers).await {
             return Ok(());
         }
         loop {
@@ -412,19 +808,40 @@ async fn attachment(
                 },
                 result = updates.recv() => {
                     let update = match result {
-                        Ok(ScreenUpdate::Patch(patch)) if patch.base_revision == revision => rpc::ScreenUpdate {
-                            generation, revision: patch.revision, base_revision: Some(patch.base_revision),
-                            rows: patch.changed_rows.iter().map(|row| rpc::Row {
-                                index: u32::from(row.index), cells: row.cells.iter().map(cell).collect(),
-                            }).collect(),
-                            cursor: Some(cursor(patch.cursor.position, patch.cursor.hidden)),
-                            ..Default::default()
+                        Ok(ScreenUpdate::Patch(patch)) if patch.base_revision == revision => {
+                            if full_buffers {
+                                for rows in patch.history_rows.chunks(16) {
+                                    let rows = rows.iter().map(|cells| rpc::Row {
+                                        index: 0, cells: cells.iter().map(|value| value.as_ref().map_or_else(rpc::Cell::default, cell)).collect(),
+                                    }).collect();
+                                    if !send_buffer_chunk(tx, generation, patch.revision, false, rows).await {
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                            rpc::ScreenUpdate {
+                                generation, revision: patch.revision, base_revision: Some(patch.base_revision),
+                                rows: patch.changed_rows.iter().map(|row| rpc::Row {
+                                    index: u32::from(row.index), cells: row.cells.iter().map(cell).collect(),
+                                }).collect(),
+                                cursor: Some(cursor(patch.cursor.position, patch.cursor.hidden)),
+                                mouse_mode: mouse_mode(patch.mouse.0),
+                                mouse_encoding: mouse_encoding(patch.mouse.1),
+                                history_drop: if full_buffers { patch.history_drop as u32 } else { 0 },
+                                ..Default::default()
+                            }
                         },
-                        Ok(ScreenUpdate::Snapshot(value)) => snapshot(generation, value),
+                        Ok(ScreenUpdate::Snapshot(value)) => {
+                            revision = value.revision;
+                            if !send_snapshot(tx, generation, value, full_buffers).await { return Ok(()); }
+                            continue;
+                        },
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
                             let (value, receiver) = handle.subscribe();
                             updates = receiver;
-                            snapshot(generation, value)
+                            revision = value.revision;
+                            if !send_snapshot(tx, generation, value, full_buffers).await { return Ok(()); }
+                            continue;
                         }
                         Err(broadcast::error::RecvError::Closed) => break,
                     };
@@ -508,6 +925,110 @@ fn cursor(position: (u16, u16), hidden: bool) -> rpc::Cursor {
     }
 }
 
+async fn send_buffer_chunk(
+    tx: &mpsc::Sender<Result<rpc::ScreenUpdate, Status>>,
+    generation: u64,
+    revision: u64,
+    alternate: bool,
+    rows: Vec<rpc::Row>,
+) -> bool {
+    tx.send(Ok(rpc::ScreenUpdate {
+        generation,
+        revision,
+        buffer_chunk: Some(rpc::BufferChunk { alternate, rows }),
+        ..Default::default()
+    }))
+    .await
+    .is_ok()
+}
+
+async fn send_snapshot(
+    tx: &mpsc::Sender<Result<rpc::ScreenUpdate, Status>>,
+    generation: u64,
+    value: ScreenSnapshot,
+    full_buffers: bool,
+) -> bool {
+    let mut update = snapshot(generation, value.clone());
+    if full_buffers {
+        let screen = &value.screen;
+        for alternate in [false, true] {
+            let mut chunk = Vec::new();
+            let (height, width) = screen.size();
+            let count = usize::from(height.get())
+                + if alternate {
+                    0
+                } else {
+                    screen.primary_history_position().2
+                };
+            let mut buffer = screen.buffer_rows(alternate);
+            for index in 0..count {
+                let cells = buffer.next().map_or_else(
+                    || vec![rpc::Cell::default(); usize::from(width.get())],
+                    |cells| {
+                        cells
+                            .map(|value| value.map_or_else(rpc::Cell::default, cell))
+                            .collect()
+                    },
+                );
+                chunk.push(rpc::Row {
+                    index: index as u32,
+                    cells,
+                });
+                if chunk.len() == 16
+                    && !send_buffer_chunk(
+                        tx,
+                        generation,
+                        value.revision,
+                        alternate,
+                        std::mem::take(&mut chunk),
+                    )
+                    .await
+                {
+                    return false;
+                }
+            }
+            if !chunk.is_empty()
+                && !send_buffer_chunk(tx, generation, value.revision, alternate, chunk).await
+            {
+                return false;
+            }
+        }
+        update.rows.clear();
+        update.retained_history_rows = Some(screen.primary_history_position().2 as u32);
+        update.primary_cursor = Some(cursor(
+            screen.buffer_cursor(false),
+            screen.hide_cursor() && !screen.alternate_screen(),
+        ));
+        update.alternate_cursor = Some(cursor(
+            screen.buffer_cursor(true),
+            screen.hide_cursor() && screen.alternate_screen(),
+        ));
+    }
+    tx.send(Ok(update)).await.is_ok()
+}
+
+fn mouse_mode(mode: vt100::MouseProtocolMode) -> i32 {
+    use vt100::MouseProtocolMode::*;
+    match mode {
+        None => rpc::MouseMode::MouseOff,
+        Press => rpc::MouseMode::MousePress,
+        PressRelease => rpc::MouseMode::MousePressRelease,
+        ButtonMotion => rpc::MouseMode::MouseDrag,
+        AnyMotion => rpc::MouseMode::MouseAnyMotion,
+    }
+    .into()
+}
+
+fn mouse_encoding(encoding: vt100::MouseProtocolEncoding) -> i32 {
+    use vt100::MouseProtocolEncoding::*;
+    match encoding {
+        Default => rpc::MouseEncoding::MouseLegacy,
+        Utf8 => rpc::MouseEncoding::MouseUtf8,
+        Sgr => rpc::MouseEncoding::MouseSgr,
+    }
+    .into()
+}
+
 fn snapshot(generation: u64, value: ScreenSnapshot) -> rpc::ScreenUpdate {
     let screen = value.screen;
     let (rows, cols) = screen.size();
@@ -530,6 +1051,9 @@ fn snapshot(generation: u64, value: ScreenSnapshot) -> rpc::ScreenUpdate {
             .collect(),
         cursor: Some(cursor(screen.cursor_position(), screen.hide_cursor())),
         alternate_screen: screen.alternate_screen(),
+        mouse_mode: mouse_mode(screen.mouse_protocol_mode()),
+        mouse_encoding: mouse_encoding(screen.mouse_protocol_encoding()),
+        ..Default::default()
     }
 }
 
@@ -562,13 +1086,105 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn workspace_changes_persist() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspaces.json");
+        let daemon = Daemon {
+            changes: watch::channel(rpc::ChangeNotice::default()).0,
+            sessions: Arc::new(Mutex::new(Registry::default())),
+            stop: watch::channel(false).0,
+            profile_path: path.clone(),
+        };
+        use tokio_stream::StreamExt;
+        let mut changes = daemon
+            .watch_changes(Request::new(rpc::Empty {}))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(changes.next().await.unwrap().unwrap().revision, 0);
+        daemon
+            .create_workspace(Request::new(rpc::WorkspaceRef { name: "dev".into() }))
+            .await
+            .unwrap();
+        daemon
+            .rename_workspace(Request::new(rpc::RenameWorkspaceRequest {
+                name: "dev".into(),
+                new_name: "training".into(),
+            }))
+            .await
+            .unwrap();
+        let mut revision = 0;
+        while revision < 2 {
+            let notice = tokio::time::timeout(std::time::Duration::from_secs(2), changes.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            revision = notice.revision;
+            if revision == 2 {
+                assert_eq!(notice.workspace.as_deref(), Some("training"));
+            }
+        }
+        assert_eq!(workspace_profile::load(&path).unwrap()[0].name, "training");
+        daemon
+            .delete_workspace(Request::new(rpc::WorkspaceRef {
+                name: "training".into(),
+            }))
+            .await
+            .unwrap();
+        assert!(workspace_profile::load(&path).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn full_snapshot_contains_primary_history_while_alternate_is_active() {
+        let rows = std::num::NonZeroU16::new(2).unwrap();
+        let cols = std::num::NonZeroU16::new(12).unwrap();
+        let mut parser = vt100::Parser::new(rows, cols, 10);
+        parser.process(b"old\r\nprimary\r\nlive\x1b[?1049h\x1b[Halternate");
+        let (tx, mut rx) = mpsc::channel(8);
+        assert!(
+            send_snapshot(
+                &tx,
+                1,
+                ScreenSnapshot {
+                    revision: 8,
+                    screen: Arc::new(parser.screen().clone()),
+                },
+                true
+            )
+            .await
+        );
+        let primary = rx.recv().await.unwrap().unwrap().buffer_chunk.unwrap();
+        let alternate = rx.recv().await.unwrap().unwrap().buffer_chunk.unwrap();
+        let final_update = rx.recv().await.unwrap().unwrap();
+        let line = |row: &rpc::Row| {
+            row.cells
+                .iter()
+                .map(|cell| cell.text.as_str())
+                .collect::<String>()
+        };
+        assert!(!primary.alternate);
+        assert_eq!(
+            primary.rows.iter().map(line).collect::<Vec<_>>(),
+            ["old", "primary", "live"]
+        );
+        assert!(alternate.alternate);
+        assert_eq!(line(&alternate.rows[0]), "alternate");
+        assert!(final_update.alternate_screen);
+        assert_eq!(final_update.retained_history_rows, Some(1));
+        assert_eq!(final_update.revision, 8);
+    }
+
+    #[tokio::test]
     async fn manages_same_named_tabs_in_two_workspaces() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspaces.json");
         std::fs::write(&path, "[]").unwrap();
         let daemon = Daemon {
+            changes: watch::channel(rpc::ChangeNotice::default()).0,
             sessions: Arc::new(Mutex::new(registry(
                 workspace_profile::load(&path).unwrap(),
+                &watch::channel(rpc::ChangeNotice::default()).0,
             ))),
             stop: watch::channel(false).0,
             profile_path: path.clone(),
@@ -636,6 +1252,55 @@ mod tests {
             .is_ok()
         );
 
+        let ops = rpc::SessionRef {
+            workspace: "ops".into(),
+            name: "Shell".into(),
+        };
+        let mut profile = daemon
+            .get_session_profile(Request::new(ops.clone()))
+            .await
+            .unwrap()
+            .into_inner();
+        profile.startup_input = vec!["echo saved".into()];
+        profile.auto_start = true;
+        daemon
+            .update_session_profile(Request::new(profile))
+            .await
+            .unwrap();
+        let profiles = workspace_profile::load(&path).unwrap();
+        assert!(profiles[1].sessions[0].auto_start);
+        assert_eq!(profiles[1].sessions[0].startup_input, ["echo saved"]);
+        let page = daemon
+            .get_scrollback(Request::new(rpc::ScrollbackRequest {
+                session: Some(ops),
+                offset: 0,
+                limit: 50,
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(page.total_rows, 0);
+        assert!(page.rows.is_empty());
+
+        let renamed = daemon
+            .rename_session(Request::new(rpc::RenameSessionRequest {
+                session: Some(rpc::SessionRef {
+                    workspace: "ops".into(),
+                    name: "Shell".into(),
+                }),
+                new_name: "Monitoring".into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(renamed.id, profiles[1].sessions[0].id);
+        assert!(renamed.running);
+        assert!(!runs[1].has_changed().unwrap());
+        assert_eq!(
+            workspace_profile::load(&path).unwrap()[1].sessions[0].name,
+            "Monitoring"
+        );
+
         let names = daemon
             .list(Request::new(rpc::Empty {}))
             .await
@@ -651,15 +1316,12 @@ mod tests {
             .unwrap();
         let persisted = workspace_profile::load(&path).unwrap();
         daemon
-            .remove(Request::new(rpc::SessionRef {
-                workspace: "ops".into(),
-                name: "Shell".into(),
-            }))
+            .remove(Request::new(renamed.session.unwrap()))
             .await
             .unwrap();
 
         assert_eq!(names, ["dev", "ops"]);
         assert!(persisted[0].sessions.is_empty());
-        assert_eq!(persisted[1].sessions[0].name, "Shell");
+        assert_eq!(persisted[1].sessions[0].name, "Monitoring");
     }
 }

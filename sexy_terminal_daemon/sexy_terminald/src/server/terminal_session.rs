@@ -16,12 +16,18 @@ pub struct TerminalSession {
 }
 
 impl TerminalSession {
-    pub fn start(profile: SessionProfile) -> Self {
+    pub fn start(
+        profile: SessionProfile,
+        changes: watch::Sender<crate::rpc::ChangeNotice>,
+    ) -> Self {
         let (stop, mut stop_rx) = watch::channel(());
         let (active_tx, active) = watch::channel(None);
         let task = tokio::spawn(async move {
+            // The session can move to a renamed workspace while it runs.
+            let notify = || super::notify_change(&changes, None, None);
             let mut generation = 0;
             loop {
+                eprintln!("Starting PTY for session {:?}", profile.name);
                 let command = profile.command();
                 let id = profile.id.clone();
                 let name = profile.name.clone();
@@ -34,14 +40,20 @@ impl TerminalSession {
                         generation += 1;
                         eprintln!("Started session {:?}, run {generation}", profile.name);
                         active_tx.send_replace(Some((generation, connection.handle())));
+                        notify();
                         let exit = tokio::select! {
                             biased;
                             _ = stop_rx.changed() => {
+                                eprintln!("Stop requested for session {:?}", profile.name);
                                 active_tx.send_replace(None);
+                        notify();
                                 connection.kill().await;
                                 return;
                             },
                             exit = async {
+                                if !profile.startup_input.is_empty() {
+                                    eprintln!("Queueing {} startup line(s) for session {:?}", profile.startup_input.len(), profile.name);
+                                }
                                 for line in &profile.startup_input {
                                     if connection.send(TerminalCommand::Text(line.clone())).await.is_err()
                                         || connection.send(TerminalCommand::Key {
@@ -55,6 +67,7 @@ impl TerminalSession {
                             } => exit,
                         };
                         active_tx.send_replace(None);
+                        notify();
                         connection.kill().await;
                         match exit {
                             Ok(status) => {

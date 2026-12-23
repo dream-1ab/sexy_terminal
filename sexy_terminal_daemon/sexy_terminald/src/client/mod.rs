@@ -1,4 +1,5 @@
 mod monitoring;
+pub(crate) mod relay;
 pub(crate) mod tui;
 
 use std::{
@@ -38,9 +39,11 @@ pub(crate) async fn connect() -> Result<Client> {
 }
 
 pub async fn start(profiles: Option<PathBuf>) -> Result<()> {
-    if tokio::net::TcpStream::connect(ADDRESS).await.is_ok() {
-        return Err(format!("{ADDRESS} is already in use").into());
-    }
+    eprintln!("Checking daemon address {ADDRESS}");
+    // A connect can stall when the host drops packets to an unused port.
+    drop(std::net::TcpListener::bind(ADDRESS).map_err(|error| {
+        io::Error::new(error.kind(), format!("Cannot bind {ADDRESS}: {error}"))
+    })?);
     let (log_path, log) = daemon_log()?;
     let mut command = Command::new(std::env::current_exe()?);
     command
@@ -66,7 +69,13 @@ pub async fn start(profiles: Option<PathBuf>) -> Result<()> {
     if let Some(path) = profiles {
         command.arg("--config").arg(path);
     }
+    eprintln!("Launching background daemon. Log: {}", log_path.display());
     let mut child = tokio::process::Command::from(command).spawn()?;
+    eprintln!(
+        "Daemon PID {:?}. Waiting for gRPC readiness (5 s)",
+        child.id()
+    );
+    let mut last_probe = String::from("no readiness probe completed");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while tokio::time::Instant::now() < deadline {
         if let Some(status) = child.try_wait()? {
@@ -78,18 +87,22 @@ pub async fn start(profiles: Option<PathBuf>) -> Result<()> {
         }
         let probe_deadline = deadline.min(tokio::time::Instant::now() + Duration::from_millis(500));
         let ready = tokio::time::timeout_at(probe_deadline, async {
-            match connect().await {
-                Ok(mut client) => client.status(rpc::Empty {}).await.is_ok(),
-                Err(_) => false,
-            }
+            let mut client = connect().await?;
+            client.status(rpc::Empty {}).await?;
+            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
         })
         .await;
-        if ready == Ok(true) {
-            println!("Daemon listening on {ADDRESS}. Log: {}", log_path.display());
-            return Ok(());
+        match ready {
+            Ok(Ok(())) => {
+                println!("Daemon listening on {ADDRESS}. Log: {}", log_path.display());
+                return Ok(());
+            }
+            Ok(Err(error)) => last_probe = error.to_string(),
+            Err(_) => last_probe = "gRPC readiness probe timed out".into(),
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    eprintln!("Readiness deadline elapsed; last probe: {last_probe}. Stopping the launched daemon");
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
     Err(format!(
@@ -123,13 +136,25 @@ fn daemon_log() -> Result<(PathBuf, std::fs::File)> {
 }
 
 pub async fn stop() -> Result<Option<String>> {
+    eprintln!("Requesting daemon shutdown on {ADDRESS}");
     let mut client = connect().await?;
-    let profiles = client.status(rpc::Empty {}).await?.into_inner().profiles;
-    client.stop(rpc::Empty {}).await?;
+    let profiles = tokio::time::timeout(Duration::from_secs(5), async {
+        let profiles = client.status(rpc::Empty {}).await?.into_inner().profiles;
+        client.stop(rpc::Empty {}).await?;
+        Ok::<_, tonic::Status>(profiles)
+    })
+    .await
+    .map_err(|_| "Daemon did not answer the shutdown RPC within 5 seconds")??;
+    eprintln!("Shutdown accepted. Waiting for the listener to close");
     drop(client);
     for _ in 0..100 {
-        if tokio::net::TcpStream::connect(ADDRESS).await.is_err() {
-            return Ok(profiles);
+        match std::net::TcpListener::bind(ADDRESS) {
+            Ok(_) => {
+                eprintln!("Daemon listener closed");
+                return Ok(profiles);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+            Err(error) => return Err(error.into()),
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -277,6 +302,7 @@ pub(crate) async fn attach(mut client: Client, id: rpc::SessionRef) -> Result<()
 fn message(request: Input) -> rpc::AttachRequest {
     rpc::AttachRequest {
         request: Some(request),
+        full_buffers: false,
     }
 }
 

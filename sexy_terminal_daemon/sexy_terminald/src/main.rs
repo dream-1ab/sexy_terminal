@@ -11,15 +11,21 @@ mod monitoring_rpc {
     tonic::include_proto!("sexyterminal.monitoring.v1");
 }
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ADDRESS: &str = "127.0.0.1:9876";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag == "--version" || flag == "-V") {
+        println!("sexy_terminald {VERSION}");
+        return Ok(());
+    }
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
         println!(
             "sexy_terminald daemon <start [--config FILE]|stop|restart>\n\
+                  sexy_terminald relay\n\
                   sexy_terminald tui\n\
                   sexy_terminald sessions list\n\
                   sexy_terminald sessions <create|attach|stop|restart|rm> --name WORKSPACE/SESSION"
@@ -41,6 +47,7 @@ async fn main() -> Result<()> {
             )))
             .await
         }
+        [mode] if mode == "relay" => client::relay::run(),
         [mode] if mode == "tui" => client::tui::run().await,
         [mode, rest @ ..] if mode == "sessions" => client::sessions(rest).await,
         _ => Err("Unknown command. See --help.".into()),

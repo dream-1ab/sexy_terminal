@@ -5,12 +5,13 @@ import 'package:provider/provider.dart';
 import '../../app_state.dart';
 import '../../terminal_appearance.dart';
 import '../components/terminal_theme_gallery.dart';
-import 'profile_home_page.dart';
+import '../../daemon/connection.dart';
+import 'connection_list.dart';
 
 class LauncherPage extends StatefulWidget {
   const LauncherPage({super.key, required this.onOpenWorkspace});
 
-  final ValueChanged<String> onOpenWorkspace;
+  final ValueChanged<DaemonWorkspace> onOpenWorkspace;
 
   @override
   State<LauncherPage> createState() => _LauncherPageState();
@@ -60,9 +61,7 @@ class _LauncherPageState extends State<LauncherPage> {
                     child: IndexedStack(
                       index: _selectedIndex,
                       children: [
-                        ProfileHomePage(
-                          onOpenWorkspace: widget.onOpenWorkspace,
-                        ),
+                        ConnectionList(onOpen: widget.onOpenWorkspace),
                         const _SettingsPage(),
                       ],
                     ),

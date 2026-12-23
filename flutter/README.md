@@ -1,99 +1,23 @@
-# Sexy Terminal
+# Sexy Terminal desktop client
 
-Sexy Terminal is a Flutter desktop terminal workspace for organizing repeatable project workflows. It combines dockable terminal panels with workspace profiles, so a project can reopen with its familiar terminal layout and commands.
+Flutter connects to the Rust daemon through a stdio relay. The daemon runs terminal processes and maintains screen state. Flutter renders the daemon’s styled screen updates and forwards keyboard input and viewport size.
 
-## Features
+The launcher adds a Localhost connection automatically when you have no saved local connection. It starts the local daemon if needed. For development, build the daemon with `cargo build` in `sexy_terminal_daemon/sexy_terminald`. For an installed app, place the daemon beside the app executable or on its PATH. Use **Add connection** to configure additional connections. Provide the path to an executable that supports `sexy_terminald relay`. For SSH, enter a host alias or `user@host`. The SSH host must already work with noninteractive OpenSSH authentication. The launcher groups workspace windows and their tabs by connection.
 
-- Dockable, splittable, and tabbed terminal panels
-- Persistent terminal sessions while switching tabs
-- Workspace profiles for different projects or workflows
-- Named and colorized terminal sessions
-- Per-session shell and working directory
-- Per-session startup command sequences
-- Welcome page for opening and creating profiles
-- Profile editor for managing sessions and layout
-- Native local PTY support through `flutter_pty`
-- Terminal emulation and rendering through `xterm`
+Profiles belong to the daemon. Use **Session settings** in a tab to edit its saved startup and restart options. Scroll inside the terminal pane to browse its retained primary buffer locally. Closing a workspace window detaches its streams and leaves the sessions running.
 
-## Workspace Profiles
+## Daemon builds and SSH setup
 
-A workspace profile is a named configuration for one project or workflow. It stores the dock layout and the terminal sessions that should be opened when the profile starts.
+Run `bash flutter/tool/build_daemon.sh` from the repository root to refresh the executables in `prebuild_binaries/sexy_terminald/`. The script uses Zig and `cargo-zigbuild` for the Linux musl and Windows builds. For packaged desktop builds, put those files in `daemon-binaries/` beside the Flutter executable or in `Contents/Resources/daemon-binaries/` on macOS.
 
-Each session can define:
-
-- Display name
-- Tab color
-- Shell executable
-- Initial working directory
-- Startup commands
-- Restart behavior
-
-Example profile:
-
-```text
-Profile: Model training
-
-Codex
-  directory: ~/projects/model
-  startup: codex
-
-Training
-  directory: ~/projects/model
-  startup: ./scripts/train.sh
-
-TensorBoard
-  directory: ~/projects/model
-  startup: tensorboard --logdir runs
-
-GPU monitor
-  directory: ~/projects/model
-  startup: nvtop
-```
-
-The saved profile is configuration. Opening it creates live terminal sessions from that configuration. Each live session owns its PTY, terminal buffer, controller, process state, and scrollback.
-
-## Startup Commands
-
-Startup commands are entered into the session's shell after it starts. This supports workflows that require several interactive steps:
-
-```text
-ssh gpu-server
-cd ~/projects/model
-source .venv/bin/activate
-tensorboard --logdir runs
-```
-
-This uses the normal local PTY and shell, so the application does not need a separate SSH client. SSH login, directory changes, virtual-environment activation, and interactive command-line tools use the same input path as normal typing.
-
-Commands should be treated as shell input. A command that waits for a password, confirmation, or another interactive response can pause the remaining sequence.
+In **Add connection → SSH**, the daemon executable path is optional. The app checks the remote executable with `--version`. If it is missing or the version differs from the client’s expected version, setup asks before uploading the matching Linux build. It checks the temporary file’s length and version, then renames it to `~/.local/share/sexy_terminald/bin/sexy_terminald`. The setup starts the daemon if needed and verifies the gRPC connection through the SSH relay before saving the connection. If an older daemon is still running, restart it with the updated executable before reconnecting.
 
 ## Development
 
-The project uses the Flutter SDK selected by FVM:
+From `flutter/`, run `fvm flutter pub get`, `fvm flutter run -d macos`, and `fvm flutter test`. To regenerate Dart gRPC bindings, install `protoc` and activate Dart's `protoc_plugin`. From the repository root run:
 
 ```sh
-fvm use 3.50.0
-cd flutter
-fvm flutter pub get
-fvm flutter run -d macos
+bash flutter/tool/generate_proto.sh
 ```
 
-Run verification with:
-
-```sh
-cd flutter
-fvm flutter analyze
-fvm flutter test
-fvm flutter build macos --debug
-```
-
-## Architecture
-
-- `lib/app.dart` contains application setup and theme configuration.
-- `lib/app_state.dart` contains application and terminal-session state.
-- `lib/ui/pages/` contains the workspace and terminal views.
-- `dock_panel` provides docking, splitting, tabbing, and layout management.
-- `xterm` provides terminal emulation and rendering.
-- `flutter_pty` provides the native local PTY process.
-
-The original Python implementation is preserved in the repository's `python/` directory.
+Set `PROTOC` to the compiler path if it is outside PATH.

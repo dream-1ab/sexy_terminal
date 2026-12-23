@@ -19,6 +19,7 @@ class DockGroupView extends ConsumerStatefulWidget {
 
 class _DockGroupViewState extends ConsumerState<DockGroupView> {
   DockPosition? _dropPosition;
+  final _openedPanels = <String>{};
 
   /// Compute the drop position from the drag pointer's global position
   /// relative to this widget's bounds.
@@ -47,6 +48,9 @@ class _DockGroupViewState extends ConsumerState<DockGroupView> {
   Widget build(BuildContext context) {
     final theme = DockTheme.of(context);
     final group = widget.group;
+    final activeId = group.activePanel?.id;
+    _openedPanels.retainAll(group.panels.map((panel) => panel.id));
+    if (activeId != null) _openedPanels.add(activeId);
 
     return DragTarget<DockDragData>(
       onWillAcceptWithDetails: (details) {
@@ -111,12 +115,24 @@ class _DockGroupViewState extends ConsumerState<DockGroupView> {
                         height: contentH,
                         child: ClipRRect(borderRadius: DockTheme.of(context).borderRadius, child: Container(
                           color: theme.backgroundColor,
-                          child: group.activePanel != null
-                              ? KeyedSubtree(
-                                  key: ValueKey(group.activePanel!.id),
-                                  child: group.activePanel!.builder(context),
-                                )
-                              : const SizedBox.expand(),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              for (final panel in group.panels)
+                                if (_openedPanels.contains(panel.id))
+                                  Offstage(
+                                    key: ValueKey(panel.id),
+                                    offstage: panel.id != activeId,
+                                    child: TickerMode(
+                                      enabled: panel.id == activeId,
+                                      child: ExcludeFocus(
+                                        excluding: panel.id != activeId,
+                                        child: panel.builder(context),
+                                      ),
+                                    ),
+                                  ),
+                            ],
+                          ),
                         ),),
                       ),
                     ],

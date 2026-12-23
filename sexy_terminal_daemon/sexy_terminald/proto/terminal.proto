@@ -4,20 +4,30 @@ package sexyterminal.v1;
 service TerminalDaemon {
   rpc Status(Empty) returns (DaemonStatus);
   rpc Stop(Empty) returns (Empty);
+  rpc CreateWorkspace(WorkspaceRef) returns (Empty);
+  rpc RenameWorkspace(RenameWorkspaceRequest) returns (Empty);
+  rpc DeleteWorkspace(WorkspaceRef) returns (Empty);
   rpc List(Empty) returns (SessionList);
+  rpc WatchChanges(Empty) returns (stream ChangeNotice);
   rpc Create(CreateSession) returns (SessionInfo);
   rpc StopSession(SessionRef) returns (Empty);
   rpc RestartSession(SessionRef) returns (Empty);
+  rpc RenameSession(RenameSessionRequest) returns (SessionInfo);
   rpc Remove(SessionRef) returns (Empty);
+  rpc GetSessionProfile(SessionRef) returns (SessionSettings);
+  rpc UpdateSessionProfile(SessionSettings) returns (SessionSettings);
+  rpc GetScrollback(ScrollbackRequest) returns (ScrollbackPage);
   rpc Attach(stream AttachRequest) returns (stream ScreenUpdate);
 }
 message Empty {}
-message DaemonStatus { optional string profiles = 1; }
+message DaemonStatus { optional string profiles = 1; string version = 2; }
 message SessionRef { string workspace = 1; string name = 2; }
+message RenameSessionRequest { SessionRef session = 1; string new_name = 2; }
 message SessionInfo { SessionRef session = 1; string id = 2; bool running = 3; }
 message SessionList { repeated SessionInfo sessions = 1; repeated string workspaces = 2; }
 message CreateSession { SessionRef session = 1; optional string program = 2; repeated string args = 3; }
 message AttachRequest {
+  bool full_buffers = 6;
   oneof request {
     SessionRef session = 1;
     string text = 2;
@@ -57,4 +67,39 @@ message ScreenUpdate {
   repeated Row rows = 5;
   Cursor cursor = 6;
   bool alternate_screen = 7;
+  // Buffer chunks precede the snapshot or patch they belong to.
+  BufferChunk buffer_chunk = 8;
+  optional uint32 retained_history_rows = 9;
+  uint32 history_drop = 10;
+  Cursor primary_cursor = 11;
+  Cursor alternate_cursor = 12;
+  MouseMode mouse_mode = 13;
+  MouseEncoding mouse_encoding = 14;
 }
+
+message SessionSettings {
+  SessionRef session = 1;
+  optional string program = 2;
+  repeated string args = 3;
+  optional string working_directory = 4;
+  map<string, string> environment = 5;
+  repeated string startup_input = 6;
+  bool auto_start = 7;
+  enum Restart { NEVER = 0; ON_FAILURE = 1; ALWAYS = 2; }
+  Restart restart = 8;
+  uint64 delay_ms = 9;
+}
+// Offsets count backwards from the live screen. Rows are returned oldest first.
+message ScrollbackRequest { SessionRef session = 1; uint32 offset = 2; uint32 limit = 3; }
+message ScrollbackPage { repeated Row rows = 1; uint32 total_rows = 2; uint32 next_offset = 3; }
+
+message BufferChunk { bool alternate = 1; repeated Row rows = 2; }
+
+enum MouseMode { MOUSE_OFF = 0; MOUSE_PRESS = 1; MOUSE_PRESS_RELEASE = 2; MOUSE_DRAG = 3; MOUSE_ANY_MOTION = 4; }
+enum MouseEncoding { MOUSE_LEGACY = 0; MOUSE_UTF8 = 1; MOUSE_SGR = 2; }
+
+message WorkspaceRef { string name = 1; }
+message RenameWorkspaceRequest { string name = 1; string new_name = 2; }
+
+// Notices invalidate cached state. Scope fields are optional hints; revisions may skip.
+message ChangeNotice { uint64 revision = 1; optional string workspace = 2; optional string session = 3; }

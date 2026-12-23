@@ -37,19 +37,19 @@ dependencies:
   cupertino_icons: ^1.0.8
   dock_panel: ^0.1.1
   xterm: ^4.0.0
-  flutter_pty: ^0.4.2
   flutter_riverpod: ^2.6.1
   provider: ^6.1.5+1
   path_provider: ^2.1.6
   macos_ui: ^2.2.2
   flutter_colorpicker: ^1.1.0
   desktop_drop: ^0.7.1
+  grpc: ^5.2.1
+  protobuf: ^6.1.0
+  fixnum: ^1.1.1
 
 dependency_overrides:
   dock_panel:
     path: packages/dock_panel
-  flutter_pty:
-    path: packages/flutter_pty
   xterm:
     path: packages/xterm
 

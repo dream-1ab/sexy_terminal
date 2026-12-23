@@ -22,7 +22,7 @@ pub struct TerminalSize {
 }
 use super::screen_updates::{ScreenSnapshot, ScreenState, ScreenUpdate, TerminalReplies};
 
-const SCROLLBACK_LINES: usize = 2_000;
+const SCROLLBACK_LINES: usize = 6_000;
 
 use super::terminal_input::TerminalCommand;
 
@@ -196,6 +196,7 @@ impl TerminalConnection<NotStarted> {
         });
 
         let screen = Arc::clone(&parser);
+        let service_name = self.name.clone();
         let service_thread = std::thread::spawn(move || {
             let mut child = child;
             let exit = loop {
@@ -224,7 +225,13 @@ impl TerminalConnection<NotStarted> {
                         let _ = reply.send(result);
                     }
                     Ok(ControlCommand::Kill) | Err(mpsc::error::TryRecvError::Disconnected) => {
-                        let _ = child.kill();
+                        eprintln!(
+                            "Terminating PTY child for {service_name:?} (PID {:?})",
+                            child.process_id()
+                        );
+                        if let Err(error) = child.kill() {
+                            eprintln!("Could not signal PTY child for {service_name:?}: {error}");
+                        }
                         break child.wait();
                     }
                     Err(mpsc::error::TryRecvError::Empty) => {
@@ -233,6 +240,7 @@ impl TerminalConnection<NotStarted> {
                 }
             };
             drop(master);
+            eprintln!("PTY worker for {service_name:?} exited: {exit:?}");
             let _ = exit_tx.send(exit);
         });
 
@@ -273,6 +281,7 @@ impl TerminalConnection<Running> {
             reader_thread,
             writer_thread,
         } = self.internal_state;
+        eprintln!("Closing PTY channels for {:?}", self.name);
         drop(screen_rx);
         writer_stop.send_replace(());
         drop(writer_tx);
@@ -285,6 +294,7 @@ impl TerminalConnection<Running> {
         .await
         .unwrap();
 
+        eprintln!("PTY threads joined for {:?}", self.name);
         TerminalConnection {
             internal_state: Killed,
             name: self.name,
