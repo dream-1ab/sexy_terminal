@@ -7,11 +7,15 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+pub type Metadata = serde_json::Map<String, serde_json::Value>;
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceProfile {
     pub name: String,
     pub sessions: Vec<SessionProfile>,
+    #[serde(default, skip_serializing_if = "Metadata::is_empty")]
+    pub metadata: Metadata,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -31,6 +35,8 @@ pub struct SessionProfile {
     pub auto_start: bool,
     #[serde(default)]
     pub restart: RestartPolicy,
+    #[serde(default, skip_serializing_if = "Metadata::is_empty")]
+    pub metadata: Metadata,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -167,10 +173,12 @@ mod tests {
                 WorkspaceProfile {
                     name: "operations".into(),
                     sessions: vec![session.clone()],
+                    metadata: Metadata::new(),
                 },
                 WorkspaceProfile {
                     name: "dev".into(),
                     sessions: vec![session],
+                    metadata: Metadata::new(),
                 },
             ],
         )

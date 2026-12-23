@@ -18,10 +18,25 @@ class ConnectionGroup {
   final ConnectionProfile profile;
   DaemonConnection? connection;
   SessionList? listing;
+  String? lastDaemonVersion;
   String? error;
   bool loading = false;
   StreamSubscription<ChangeNotice>? updates;
   int listingVersion = 0;
+
+  bool get connected => connection != null && error == null && !loading;
+
+  String get statusLabel => loading
+      ? 'Connecting…'
+      : connected
+      ? 'Connected'
+      : 'Disconnected';
+
+  String? get daemonVersionLabel {
+    final version = lastDaemonVersion;
+    if (version == null) return null;
+    return '${connected ? 'Daemon' : 'Last reported daemon'} $version';
+  }
 
   Iterable<DaemonWorkspace> get workspaces {
     final connection = this.connection;
@@ -131,6 +146,7 @@ class AppState extends ChangeNotifier {
       if (replacing != null) _ensureEditable(replacing);
       final group = ConnectionGroup(profile)
         ..connection = connection
+        ..lastDaemonVersion = connection.reportedVersion
         ..listing = listing;
       final updated = [...connections];
       if (replacing == null) {
@@ -199,6 +215,25 @@ class AppState extends ChangeNotifier {
     await group.connection?.close();
   }
 
+  Future<void> restartDaemon(
+    ConnectionGroup group,
+    void Function(String) onProgress,
+  ) async {
+    if (group.loading || _closing || !connections.contains(group)) {
+      throw StateError('Wait for the connection to finish updating.');
+    }
+    group.loading = true;
+    notifyListeners();
+    try {
+      await group.updates?.cancel();
+      group.updates = null;
+      await group.profile.restartDaemon(onProgress);
+    } finally {
+      group.loading = false;
+      await refresh(group);
+    }
+  }
+
   Future<void> refresh(ConnectionGroup group) async {
     if (group.loading || _closing || !connections.contains(group)) return;
     group.loading = true;
@@ -228,6 +263,8 @@ class AppState extends ChangeNotifier {
       group.error = [error.toString(), ?connection.relayError].join('\n');
       if (group.connection == null) await connection.close();
     } finally {
+      group.lastDaemonVersion =
+          connection.reportedVersion ?? group.lastDaemonVersion;
       group.loading = false;
       if (!_closing) notifyListeners();
     }

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 /// Version shared by the client and the daemon builds distributed with it.
-const daemonVersion = '0.2.0';
+const daemonVersion = '0.2.2';
 
 Future<File?> findDaemonBuild(String name) async {
   final executable = File(Platform.resolvedExecutable).parent;

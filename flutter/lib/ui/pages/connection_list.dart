@@ -67,12 +67,7 @@ class _ConnectionListState extends State<ConnectionList> {
                                     '${group.profile.label} · ${group.profile.remote ? 'SSH' : 'Local'}',
                               ),
                               TextSpan(
-                                text: group.loading
-                                    ? ' (Connecting…)'
-                                    : group.connection != null &&
-                                          group.error == null
-                                    ? ' (Connected)'
-                                    : ' (Disconnected)',
+                                text: ' (${group.statusLabel})',
                                 style: MacosTheme.of(context)
                                     .typography
                                     .caption1,
@@ -122,6 +117,11 @@ class _ConnectionListState extends State<ConnectionList> {
                         ),
                     ],
                   ),
+                  if (group.daemonVersionLabel case final version?)
+                    Text(
+                      version,
+                      style: MacosTheme.of(context).typography.caption1,
+                    ),
                   if (group.error case final error?) Text(error),
                   if (_available(group) &&
                       group.listing?.workspaces.isEmpty == true)
@@ -223,10 +223,7 @@ class _ConnectionListState extends State<ConnectionList> {
   }
 
   bool _available(ConnectionGroup group) =>
-      group.connection != null &&
-      group.error == null &&
-      !group.loading &&
-      !_busy.contains(group);
+      group.connected && !_busy.contains(group);
 
   Future<void> _manage(
     AppState state,
@@ -425,6 +422,19 @@ class _ConnectionListState extends State<ConnectionList> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(group == null ? 'Add connection' : 'Edit connection'),
+                  if (group != null)
+                    ListenableBuilder(
+                      listenable: state,
+                      builder: (context, _) {
+                        final version =
+                            group.daemonVersionLabel ??
+                            'Daemon version unavailable';
+                        return Text(
+                          '${group.statusLabel} · $version',
+                          style: MacosTheme.of(context).typography.caption1,
+                        );
+                      },
+                    ),
                   MacosPopupButton<bool>(
                     value: remote,
                     items: const [
@@ -580,13 +590,10 @@ class _ConnectionListState extends State<ConnectionList> {
                                     error = null;
                                   });
                                   try {
-                                    await group.profile.restartDaemon((
-                                      message,
-                                    ) {
+                                    await state.restartDaemon(group, (message) {
                                       if (context.mounted)
                                         setState(() => progress = message);
                                     });
-                                    await state.refresh(group);
                                     if (context.mounted) {
                                       setState(() {
                                         progress = null;
@@ -692,8 +699,8 @@ class _ConnectionListState extends State<ConnectionList> {
                                                   ),
                                                   message: Text(
                                                     installed == null
-                                                        ? 'No daemon executable was found on ${profile.host}. Upload the matching Linux build to your remote home directory?'
-                                                        : 'The remote executable reports $installed. Upload a compatible build to your remote home directory?',
+                                                        ? 'Upload the matching Linux build to ${profile.host} and start it? If a daemon is running, it will be restarted and its active terminals will stop.'
+                                                        : 'The remote executable reports $installed. Upload a compatible build and restart the daemon? Restarting stops active terminals.',
                                                   ),
                                                   secondaryButton: PushButton(
                                                     controlSize:
@@ -713,7 +720,9 @@ class _ConnectionListState extends State<ConnectionList> {
                                                           dialogContext,
                                                           true,
                                                         ),
-                                                    child: const Text('Upload'),
+                                                    child: const Text(
+                                                      'Upload and activate',
+                                                    ),
                                                   ),
                                                 ),
                                           ) ??

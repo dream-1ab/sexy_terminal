@@ -7,6 +7,8 @@ service TerminalDaemon {
   rpc CreateWorkspace(WorkspaceRef) returns (Empty);
   rpc RenameWorkspace(RenameWorkspaceRequest) returns (Empty);
   rpc DeleteWorkspace(WorkspaceRef) returns (Empty);
+  rpc UpdateWorkspaceMetadata(UpdateWorkspaceMetadataRequest) returns (Empty);
+  rpc UpdateSessionMetadata(UpdateSessionMetadataRequest) returns (Empty);
   rpc List(Empty) returns (SessionList);
   rpc WatchChanges(Empty) returns (stream ChangeNotice);
   rpc Create(CreateSession) returns (SessionInfo);
@@ -23,8 +25,13 @@ message Empty {}
 message DaemonStatus { optional string profiles = 1; string version = 2; }
 message SessionRef { string workspace = 1; string name = 2; }
 message RenameSessionRequest { SessionRef session = 1; string new_name = 2; }
-message SessionInfo { SessionRef session = 1; string id = 2; bool running = 3; }
-message SessionList { repeated SessionInfo sessions = 1; repeated string workspaces = 2; }
+// A JSON object encoded as UTF-8. Existing profiles default to {}.
+message ProfileMetadata { string json = 1; }
+// Each update replaces the complete object. Send {} to clear it.
+message UpdateWorkspaceMetadataRequest { WorkspaceRef workspace = 1; ProfileMetadata metadata = 2; }
+message UpdateSessionMetadataRequest { SessionRef session = 1; ProfileMetadata metadata = 2; }
+message SessionInfo { SessionRef session = 1; string id = 2; bool running = 3; ProfileMetadata metadata = 4; }
+message SessionList { repeated SessionInfo sessions = 1; repeated string workspaces = 2; map<string, ProfileMetadata> workspace_metadata = 3; }
 message CreateSession { SessionRef session = 1; optional string program = 2; repeated string args = 3; }
 message AttachRequest {
   bool full_buffers = 6;

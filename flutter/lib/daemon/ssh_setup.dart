@@ -62,7 +62,7 @@ class SshSetup {
     ]);
   }
 
-  Future<String> prepare(
+  Future<({String path, bool uploaded})> prepare(
     String executable,
     void Function(String) progress, {
     Future<bool> Function(String?)? confirmUpload,
@@ -105,7 +105,9 @@ printf 'SEXY_DAEMON_ARCH=%s\n' "$(uname -m)"
     if (path == null)
       throw StateError('The remote daemon check returned no result.');
     final reported = field('SEXY_DAEMON_VERSION');
-    if (path.isEmpty || reported != 'sexy_terminald $daemonVersion') {
+    final needsUpload =
+        path.isEmpty || reported != 'sexy_terminald $daemonVersion';
+    if (needsUpload) {
       final arch = field('SEXY_DAEMON_ARCH');
       if (field('SEXY_DAEMON_OS') != 'Linux' ||
           (arch != 'x86_64' && arch != 'aarch64')) {
@@ -124,7 +126,7 @@ printf 'SEXY_DAEMON_ARCH=%s\n' "$(uname -m)"
           : (reported?.isNotEmpty == true ? reported : 'unknown version');
       if (confirmUpload == null) {
         throw StateError(
-          'A compatible remote daemon is required. Open Add connection to approve the upload.',
+          'A compatible remote daemon is required. Use Connect in the connection settings to approve the upload.',
         );
       }
       if (!await confirmUpload(installed))
@@ -156,7 +158,7 @@ printf 'SEXY_DAEMON_PATH=%s\n' "$dir/sexy_terminald"
       if (path == null || path.isEmpty)
         throw StateError('Upload returned no executable path.');
     }
-    return path;
+    return (path: path, uploaded: needsUpload);
   }
 
   Future<void> startDaemon(String path) async {

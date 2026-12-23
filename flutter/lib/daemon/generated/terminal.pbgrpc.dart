@@ -67,6 +67,21 @@ class TerminalDaemonClient extends $grpc.Client {
     return $createUnaryCall(_$deleteWorkspace, request, options: options);
   }
 
+  $grpc.ResponseFuture<$0.Empty> updateWorkspaceMetadata(
+    $0.UpdateWorkspaceMetadataRequest request, {
+    $grpc.CallOptions? options,
+  }) {
+    return $createUnaryCall(_$updateWorkspaceMetadata, request,
+        options: options);
+  }
+
+  $grpc.ResponseFuture<$0.Empty> updateSessionMetadata(
+    $0.UpdateSessionMetadataRequest request, {
+    $grpc.CallOptions? options,
+  }) {
+    return $createUnaryCall(_$updateSessionMetadata, request, options: options);
+  }
+
   $grpc.ResponseFuture<$0.SessionList> list(
     $0.Empty request, {
     $grpc.CallOptions? options,
@@ -171,6 +186,16 @@ class TerminalDaemonClient extends $grpc.Client {
           '/sexyterminal.v1.TerminalDaemon/DeleteWorkspace',
           ($0.WorkspaceRef value) => value.writeToBuffer(),
           $0.Empty.fromBuffer);
+  static final _$updateWorkspaceMetadata =
+      $grpc.ClientMethod<$0.UpdateWorkspaceMetadataRequest, $0.Empty>(
+          '/sexyterminal.v1.TerminalDaemon/UpdateWorkspaceMetadata',
+          ($0.UpdateWorkspaceMetadataRequest value) => value.writeToBuffer(),
+          $0.Empty.fromBuffer);
+  static final _$updateSessionMetadata =
+      $grpc.ClientMethod<$0.UpdateSessionMetadataRequest, $0.Empty>(
+          '/sexyterminal.v1.TerminalDaemon/UpdateSessionMetadata',
+          ($0.UpdateSessionMetadataRequest value) => value.writeToBuffer(),
+          $0.Empty.fromBuffer);
   static final _$list = $grpc.ClientMethod<$0.Empty, $0.SessionList>(
       '/sexyterminal.v1.TerminalDaemon/List',
       ($0.Empty value) => value.writeToBuffer(),
@@ -261,6 +286,22 @@ abstract class TerminalDaemonServiceBase extends $grpc.Service {
         false,
         false,
         ($core.List<$core.int> value) => $0.WorkspaceRef.fromBuffer(value),
+        ($0.Empty value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.UpdateWorkspaceMetadataRequest, $0.Empty>(
+        'UpdateWorkspaceMetadata',
+        updateWorkspaceMetadata_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) =>
+            $0.UpdateWorkspaceMetadataRequest.fromBuffer(value),
+        ($0.Empty value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.UpdateSessionMetadataRequest, $0.Empty>(
+        'UpdateSessionMetadata',
+        updateSessionMetadata_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) =>
+            $0.UpdateSessionMetadataRequest.fromBuffer(value),
         ($0.Empty value) => value.writeToBuffer()));
     $addMethod($grpc.ServiceMethod<$0.Empty, $0.SessionList>(
         'List',
@@ -380,6 +421,22 @@ abstract class TerminalDaemonServiceBase extends $grpc.Service {
 
   $async.Future<$0.Empty> deleteWorkspace(
       $grpc.ServiceCall call, $0.WorkspaceRef request);
+
+  $async.Future<$0.Empty> updateWorkspaceMetadata_Pre($grpc.ServiceCall $call,
+      $async.Future<$0.UpdateWorkspaceMetadataRequest> $request) async {
+    return updateWorkspaceMetadata($call, await $request);
+  }
+
+  $async.Future<$0.Empty> updateWorkspaceMetadata(
+      $grpc.ServiceCall call, $0.UpdateWorkspaceMetadataRequest request);
+
+  $async.Future<$0.Empty> updateSessionMetadata_Pre($grpc.ServiceCall $call,
+      $async.Future<$0.UpdateSessionMetadataRequest> $request) async {
+    return updateSessionMetadata($call, await $request);
+  }
+
+  $async.Future<$0.Empty> updateSessionMetadata(
+      $grpc.ServiceCall call, $0.UpdateSessionMetadataRequest request);
 
   $async.Future<$0.SessionList> list_Pre(
       $grpc.ServiceCall $call, $async.Future<$0.Empty> $request) async {

@@ -116,6 +116,78 @@ final $typed_data.Uint8List renameSessionRequestDescriptor = $convert.base64Deco
     'ChRSZW5hbWVTZXNzaW9uUmVxdWVzdBI1CgdzZXNzaW9uGAEgASgLMhsuc2V4eXRlcm1pbmFsLn'
     'YxLlNlc3Npb25SZWZSB3Nlc3Npb24SGQoIbmV3X25hbWUYAiABKAlSB25ld05hbWU=');
 
+@$core.Deprecated('Use profileMetadataDescriptor instead')
+const ProfileMetadata$json = {
+  '1': 'ProfileMetadata',
+  '2': [
+    {'1': 'json', '3': 1, '4': 1, '5': 9, '10': 'json'},
+  ],
+};
+
+/// Descriptor for `ProfileMetadata`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List profileMetadataDescriptor = $convert
+    .base64Decode('Cg9Qcm9maWxlTWV0YWRhdGESEgoEanNvbhgBIAEoCVIEanNvbg==');
+
+@$core.Deprecated('Use updateWorkspaceMetadataRequestDescriptor instead')
+const UpdateWorkspaceMetadataRequest$json = {
+  '1': 'UpdateWorkspaceMetadataRequest',
+  '2': [
+    {
+      '1': 'workspace',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.sexyterminal.v1.WorkspaceRef',
+      '10': 'workspace'
+    },
+    {
+      '1': 'metadata',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.sexyterminal.v1.ProfileMetadata',
+      '10': 'metadata'
+    },
+  ],
+};
+
+/// Descriptor for `UpdateWorkspaceMetadataRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateWorkspaceMetadataRequestDescriptor =
+    $convert.base64Decode(
+        'Ch5VcGRhdGVXb3Jrc3BhY2VNZXRhZGF0YVJlcXVlc3QSOwoJd29ya3NwYWNlGAEgASgLMh0uc2'
+        'V4eXRlcm1pbmFsLnYxLldvcmtzcGFjZVJlZlIJd29ya3NwYWNlEjwKCG1ldGFkYXRhGAIgASgL'
+        'MiAuc2V4eXRlcm1pbmFsLnYxLlByb2ZpbGVNZXRhZGF0YVIIbWV0YWRhdGE=');
+
+@$core.Deprecated('Use updateSessionMetadataRequestDescriptor instead')
+const UpdateSessionMetadataRequest$json = {
+  '1': 'UpdateSessionMetadataRequest',
+  '2': [
+    {
+      '1': 'session',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.sexyterminal.v1.SessionRef',
+      '10': 'session'
+    },
+    {
+      '1': 'metadata',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.sexyterminal.v1.ProfileMetadata',
+      '10': 'metadata'
+    },
+  ],
+};
+
+/// Descriptor for `UpdateSessionMetadataRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateSessionMetadataRequestDescriptor =
+    $convert.base64Decode(
+        'ChxVcGRhdGVTZXNzaW9uTWV0YWRhdGFSZXF1ZXN0EjUKB3Nlc3Npb24YASABKAsyGy5zZXh5dG'
+        'VybWluYWwudjEuU2Vzc2lvblJlZlIHc2Vzc2lvbhI8CghtZXRhZGF0YRgCIAEoCzIgLnNleHl0'
+        'ZXJtaW5hbC52MS5Qcm9maWxlTWV0YWRhdGFSCG1ldGFkYXRh');
+
 @$core.Deprecated('Use sessionInfoDescriptor instead')
 const SessionInfo$json = {
   '1': 'SessionInfo',
@@ -130,13 +202,23 @@ const SessionInfo$json = {
     },
     {'1': 'id', '3': 2, '4': 1, '5': 9, '10': 'id'},
     {'1': 'running', '3': 3, '4': 1, '5': 8, '10': 'running'},
+    {
+      '1': 'metadata',
+      '3': 4,
+      '4': 1,
+      '5': 11,
+      '6': '.sexyterminal.v1.ProfileMetadata',
+      '10': 'metadata'
+    },
   ],
 };
 
 /// Descriptor for `SessionInfo`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List sessionInfoDescriptor = $convert.base64Decode(
     'CgtTZXNzaW9uSW5mbxI1CgdzZXNzaW9uGAEgASgLMhsuc2V4eXRlcm1pbmFsLnYxLlNlc3Npb2'
-    '5SZWZSB3Nlc3Npb24SDgoCaWQYAiABKAlSAmlkEhgKB3J1bm5pbmcYAyABKAhSB3J1bm5pbmc=');
+    '5SZWZSB3Nlc3Npb24SDgoCaWQYAiABKAlSAmlkEhgKB3J1bm5pbmcYAyABKAhSB3J1bm5pbmcS'
+    'PAoIbWV0YWRhdGEYBCABKAsyIC5zZXh5dGVybWluYWwudjEuUHJvZmlsZU1ldGFkYXRhUghtZX'
+    'RhZGF0YQ==');
 
 @$core.Deprecated('Use sessionListDescriptor instead')
 const SessionList$json = {
@@ -151,13 +233,43 @@ const SessionList$json = {
       '10': 'sessions'
     },
     {'1': 'workspaces', '3': 2, '4': 3, '5': 9, '10': 'workspaces'},
+    {
+      '1': 'workspace_metadata',
+      '3': 3,
+      '4': 3,
+      '5': 11,
+      '6': '.sexyterminal.v1.SessionList.WorkspaceMetadataEntry',
+      '10': 'workspaceMetadata'
+    },
   ],
+  '3': [SessionList_WorkspaceMetadataEntry$json],
+};
+
+@$core.Deprecated('Use sessionListDescriptor instead')
+const SessionList_WorkspaceMetadataEntry$json = {
+  '1': 'WorkspaceMetadataEntry',
+  '2': [
+    {'1': 'key', '3': 1, '4': 1, '5': 9, '10': 'key'},
+    {
+      '1': 'value',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.sexyterminal.v1.ProfileMetadata',
+      '10': 'value'
+    },
+  ],
+  '7': {'7': true},
 };
 
 /// Descriptor for `SessionList`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List sessionListDescriptor = $convert.base64Decode(
     'CgtTZXNzaW9uTGlzdBI4CghzZXNzaW9ucxgBIAMoCzIcLnNleHl0ZXJtaW5hbC52MS5TZXNzaW'
-    '9uSW5mb1IIc2Vzc2lvbnMSHgoKd29ya3NwYWNlcxgCIAMoCVIKd29ya3NwYWNlcw==');
+    '9uSW5mb1IIc2Vzc2lvbnMSHgoKd29ya3NwYWNlcxgCIAMoCVIKd29ya3NwYWNlcxJiChJ3b3Jr'
+    'c3BhY2VfbWV0YWRhdGEYAyADKAsyMy5zZXh5dGVybWluYWwudjEuU2Vzc2lvbkxpc3QuV29ya3'
+    'NwYWNlTWV0YWRhdGFFbnRyeVIRd29ya3NwYWNlTWV0YWRhdGEaZgoWV29ya3NwYWNlTWV0YWRh'
+    'dGFFbnRyeRIQCgNrZXkYASABKAlSA2tleRI2CgV2YWx1ZRgCIAEoCzIgLnNleHl0ZXJtaW5hbC'
+    '52MS5Qcm9maWxlTWV0YWRhdGFSBXZhbHVlOgI4AQ==');
 
 @$core.Deprecated('Use createSessionDescriptor instead')
 const CreateSession$json = {

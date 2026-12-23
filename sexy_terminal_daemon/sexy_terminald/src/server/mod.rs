@@ -6,11 +6,7 @@ mod terminal_input;
 mod terminal_session;
 mod workspace_profile;
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
@@ -27,13 +23,13 @@ use self::{
     terminal_connection::TerminalHandle,
     terminal_input::{Direction, Key, Modifiers, TerminalCommand},
     terminal_session::TerminalSession,
-    workspace_profile::{RestartPolicy, SessionProfile, WorkspaceProfile},
+    workspace_profile::{Metadata, RestartPolicy, SessionProfile, WorkspaceProfile},
 };
 
 #[derive(Default)]
 struct Registry {
     entries: BTreeMap<(String, String), Entry>,
-    workspaces: BTreeSet<String>,
+    workspaces: BTreeMap<String, Metadata>,
 }
 
 struct Entry {
@@ -128,9 +124,9 @@ fn registry(
     workspaces: Vec<WorkspaceProfile>,
     changes: &watch::Sender<rpc::ChangeNotice>,
 ) -> Registry {
-    let names = workspaces
+    let metadata = workspaces
         .iter()
-        .map(|profile| profile.name.clone())
+        .map(|profile| (profile.name.clone(), profile.metadata.clone()))
         .collect();
     let entries = workspaces
         .into_iter()
@@ -148,7 +144,7 @@ fn registry(
         .collect();
     Registry {
         entries,
-        workspaces: names,
+        workspaces: metadata,
     }
 }
 
@@ -168,6 +164,7 @@ fn info(key: &(String, String), entry: &Entry) -> rpc::SessionInfo {
             name: key.1.clone(),
         }),
         id: entry.profile.id.clone(),
+        metadata: Some(encode_metadata(&entry.profile.metadata)),
         running: entry
             .session
             .as_ref()
@@ -182,7 +179,51 @@ fn session_list(registry: &Registry) -> rpc::SessionList {
             .iter()
             .map(|(key, entry)| info(key, entry))
             .collect(),
-        workspaces: registry.workspaces.iter().cloned().collect(),
+        workspaces: registry.workspaces.keys().cloned().collect(),
+        workspace_metadata: registry
+            .workspaces
+            .iter()
+            .map(|(name, metadata)| (name.clone(), encode_metadata(metadata)))
+            .collect(),
+    }
+}
+
+fn encode_metadata(metadata: &Metadata) -> rpc::ProfileMetadata {
+    rpc::ProfileMetadata {
+        json: serde_json::Value::Object(metadata.clone()).to_string(),
+    }
+}
+
+fn decode_metadata(metadata: Option<rpc::ProfileMetadata>) -> Result<Metadata, Status> {
+    let metadata = metadata.ok_or_else(|| Status::invalid_argument("Metadata is required"))?;
+    serde_json::from_str(&metadata.json)
+        .map_err(|_| Status::invalid_argument("Metadata must be a JSON object"))
+}
+
+impl Registry {
+    fn profiles(&self) -> BTreeMap<String, WorkspaceProfile> {
+        let mut profiles: BTreeMap<_, _> = self
+            .workspaces
+            .iter()
+            .map(|(name, metadata)| {
+                (
+                    name.clone(),
+                    WorkspaceProfile {
+                        name: name.clone(),
+                        metadata: metadata.clone(),
+                        sessions: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        for ((workspace, _), entry) in &self.entries {
+            profiles
+                .get_mut(workspace)
+                .expect("Session workspace exists")
+                .sessions
+                .push(entry.profile.clone());
+        }
+        profiles
     }
 }
 
@@ -249,7 +290,7 @@ impl Daemon {
         let mut registry = self.sessions.lock().await;
         if old
             .as_ref()
-            .is_some_and(|name| !registry.workspaces.contains(name))
+            .is_some_and(|name| !registry.workspaces.contains_key(name))
         {
             return Err(Status::not_found("Unknown workspace"));
         }
@@ -258,45 +299,27 @@ impl Daemon {
         }
         if new
             .as_ref()
-            .is_some_and(|name| registry.workspaces.contains(name))
+            .is_some_and(|name| registry.workspaces.contains_key(name))
         {
             return Err(Status::already_exists("Workspace already exists"));
         }
-        let profiles: Vec<_> = registry
-            .workspaces
-            .iter()
-            .filter_map(|name| {
-                let destination = if Some(name) == old.as_ref() {
-                    new.as_ref()?
-                } else {
-                    name
-                };
-                Some(WorkspaceProfile {
-                    name: destination.clone(),
-                    sessions: registry
-                        .entries
-                        .iter()
-                        .filter(|((workspace, _), _)| workspace == name)
-                        .map(|(_, entry)| entry.profile.clone())
-                        .collect(),
-                })
-            })
-            .chain(
-                new.as_ref()
-                    .filter(|_| old.is_none())
-                    .map(|name| WorkspaceProfile {
-                        name: name.clone(),
-                        sessions: Vec::new(),
-                    }),
-            )
-            .collect();
-        workspace_profile::save(&self.profile_path, &profiles).map_err(|error| {
-            eprintln!("Could not save workspace profiles: {error}");
-            Status::internal("Could not save workspace profiles")
-        })?;
+        let mut profiles = registry.profiles();
+        let old_profile = old.as_ref().and_then(|name| profiles.remove(name));
+        if let Some(name) = &new {
+            let mut profile = old_profile.unwrap_or_else(|| WorkspaceProfile {
+                name: name.clone(),
+                metadata: Metadata::new(),
+                sessions: Vec::new(),
+            });
+            profile.name.clone_from(name);
+            profiles.insert(name.clone(), profile);
+        }
+        self.save_profiles(profiles)?;
         let mut stopped = Vec::new();
+        let metadata = old
+            .as_ref()
+            .and_then(|name| registry.workspaces.remove(name));
         if let Some(old_name) = &old {
-            registry.workspaces.remove(old_name);
             for (mut key, entry) in std::mem::take(&mut registry.entries) {
                 if key.0 == *old_name {
                     if let Some(name) = &new {
@@ -313,7 +336,9 @@ impl Daemon {
             }
         }
         if let Some(name) = &new {
-            registry.workspaces.insert(name.clone());
+            registry
+                .workspaces
+                .insert(name.clone(), metadata.unwrap_or_default());
         }
         drop(registry);
         notify_change(&self.changes, new.as_deref().or(old.as_deref()), None);
@@ -333,30 +358,23 @@ impl Daemon {
         key: &(String, String),
         replacement: Option<&SessionProfile>,
     ) -> Result<(), Status> {
-        let mut profiles: BTreeMap<String, Vec<SessionProfile>> = sessions
-            .workspaces
-            .iter()
-            .cloned()
-            .map(|name| (name, Vec::new()))
-            .collect();
-        for (existing, entry) in &sessions.entries {
-            if existing != key {
-                profiles
-                    .entry(existing.0.clone())
-                    .or_default()
-                    .push(entry.profile.clone());
-            }
-        }
+        let mut profiles = sessions.profiles();
+        let workspace = profiles
+            .entry(key.0.clone())
+            .or_insert_with(|| WorkspaceProfile {
+                name: key.0.clone(),
+                metadata: Metadata::new(),
+                sessions: Vec::new(),
+            });
+        workspace.sessions.retain(|profile| profile.name != key.1);
         if let Some(profile) = replacement {
-            profiles
-                .entry(key.0.clone())
-                .or_default()
-                .push(profile.clone());
+            workspace.sessions.push(profile.clone());
         }
-        let profiles: Vec<_> = profiles
-            .into_iter()
-            .map(|(name, sessions)| WorkspaceProfile { name, sessions })
-            .collect();
+        self.save_profiles(profiles)
+    }
+
+    fn save_profiles(&self, profiles: BTreeMap<String, WorkspaceProfile>) -> Result<(), Status> {
+        let profiles: Vec<_> = profiles.into_values().collect();
         workspace_profile::save(&self.profile_path, &profiles).map_err(|error| {
             eprintln!(
                 "Could not save workspace profiles to {}: {error}",
@@ -431,6 +449,63 @@ impl TerminalDaemon for Daemon {
             .await
     }
 
+    async fn update_workspace_metadata(
+        &self,
+        request: Request<rpc::UpdateWorkspaceMetadataRequest>,
+    ) -> Result<Response<rpc::Empty>, Status> {
+        let request = request.into_inner();
+        let name = request
+            .workspace
+            .ok_or_else(|| Status::invalid_argument("Workspace is required"))?
+            .name;
+        let metadata = decode_metadata(request.metadata)?;
+        let mut registry = self.sessions.lock().await;
+        let current = registry
+            .workspaces
+            .get(&name)
+            .ok_or_else(|| Status::not_found("Unknown workspace"))?;
+        if current != &metadata {
+            let mut profiles = registry.profiles();
+            profiles.get_mut(&name).expect("Workspace exists").metadata = metadata.clone();
+            self.save_profiles(profiles)?;
+            registry.workspaces.insert(name.clone(), metadata);
+            notify_change(&self.changes, Some(&name), None);
+            eprintln!("Updated metadata for workspace {name:?}");
+        }
+        Ok(Response::new(rpc::Empty {}))
+    }
+
+    async fn update_session_metadata(
+        &self,
+        request: Request<rpc::UpdateSessionMetadataRequest>,
+    ) -> Result<Response<rpc::Empty>, Status> {
+        let request = request.into_inner();
+        let key = session_key(
+            request
+                .session
+                .ok_or_else(|| Status::invalid_argument("Session is required"))?,
+        )?;
+        let metadata = decode_metadata(request.metadata)?;
+        let mut registry = self.sessions.lock().await;
+        let entry = registry
+            .entries
+            .get(&key)
+            .ok_or_else(|| Status::not_found("Unknown session"))?;
+        if entry.profile.metadata != metadata {
+            let mut profile = entry.profile.clone();
+            profile.metadata = metadata;
+            self.persist_change(&registry, &key, Some(&profile))?;
+            registry
+                .entries
+                .get_mut(&key)
+                .expect("Session exists")
+                .profile = profile;
+            notify_change(&self.changes, Some(&key.0), Some(&key.1));
+            eprintln!("Updated metadata for session {:?}/{:?}", key.0, key.1);
+        }
+        Ok(Response::new(rpc::Empty {}))
+    }
+
     async fn list(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::SessionList>, Status> {
         Ok(Response::new(session_list(&*self.sessions.lock().await)))
     }
@@ -495,6 +570,7 @@ impl TerminalDaemon for Daemon {
             startup_input: Vec::new(),
             auto_start: false,
             restart: Default::default(),
+            metadata: Metadata::new(),
         };
         self.persist_change(&sessions, &key, Some(&profile))?;
         let entry = Entry {
@@ -506,7 +582,7 @@ impl TerminalDaemon for Daemon {
         };
         let result = info(&key, &entry);
         eprintln!("Created session {:?}/{:?}", key.0, key.1);
-        sessions.workspaces.insert(key.0.clone());
+        sessions.workspaces.entry(key.0.clone()).or_default();
         notify_change(&self.changes, Some(&key.0), Some(&key.1));
         sessions.entries.insert(key, entry);
         Ok(Response::new(result))
@@ -658,6 +734,7 @@ impl TerminalDaemon for Daemon {
             startup_input: request.startup_input,
             auto_start: request.auto_start,
             restart,
+            metadata: entry.profile.metadata.clone(),
         };
         self.persist_change(&registry, &key, Some(&profile))?;
         registry.entries.get_mut(&key).unwrap().profile = profile.clone();
@@ -1084,6 +1161,97 @@ fn color(value: vt100::Color) -> Option<rpc::Color> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn updates_profile_metadata_without_starting_a_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspaces.json");
+        std::fs::write(
+            &path,
+            r#"[{"name":"dev","sessions":[{"id":"shell","name":"Shell"}]}]"#,
+        )
+        .unwrap();
+        let (changes, _) = watch::channel(rpc::ChangeNotice::default());
+        let daemon = Daemon {
+            sessions: Arc::new(Mutex::new(registry(
+                workspace_profile::load(&path).unwrap(),
+                &changes,
+            ))),
+            changes,
+            stop: watch::channel(false).0,
+            profile_path: path.clone(),
+        };
+        let session = rpc::SessionRef {
+            workspace: "dev".into(),
+            name: "Shell".into(),
+        };
+        let workspace_metadata = r#"{"colorTheme":"Solarized"}"#;
+        let session_metadata = r#"{"appearance":{"fontSize":14}}"#;
+        daemon
+            .update_workspace_metadata(Request::new(rpc::UpdateWorkspaceMetadataRequest {
+                workspace: Some(rpc::WorkspaceRef { name: "dev".into() }),
+                metadata: Some(rpc::ProfileMetadata {
+                    json: workspace_metadata.into(),
+                }),
+            }))
+            .await
+            .unwrap();
+        daemon
+            .update_session_metadata(Request::new(rpc::UpdateSessionMetadataRequest {
+                session: Some(session.clone()),
+                metadata: Some(rpc::ProfileMetadata {
+                    json: session_metadata.into(),
+                }),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(daemon.changes.borrow().revision, 2);
+        let invalid = daemon
+            .update_session_metadata(Request::new(rpc::UpdateSessionMetadataRequest {
+                session: Some(session.clone()),
+                metadata: Some(rpc::ProfileMetadata { json: "[]".into() }),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
+        let mut settings = daemon
+            .get_session_profile(Request::new(session))
+            .await
+            .unwrap()
+            .into_inner();
+        settings.program = Some("/bin/sh".into());
+        daemon
+            .update_session_profile(Request::new(settings))
+            .await
+            .unwrap();
+        daemon
+            .rename_workspace(Request::new(rpc::RenameWorkspaceRequest {
+                name: "dev".into(),
+                new_name: "development".into(),
+            }))
+            .await
+            .unwrap();
+        let list = daemon
+            .list(Request::new(rpc::Empty {}))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            list.workspace_metadata["development"].json,
+            workspace_metadata
+        );
+        assert_eq!(
+            list.sessions[0].metadata.as_ref().unwrap().json,
+            session_metadata
+        );
+        assert!(!list.sessions[0].running);
+        let saved = workspace_profile::load(&path).unwrap();
+        assert_eq!(encode_metadata(&saved[0].metadata).json, workspace_metadata);
+        assert_eq!(
+            encode_metadata(&saved[0].sessions[0].metadata).json,
+            session_metadata
+        );
+    }
 
     #[tokio::test]
     async fn workspace_changes_persist() {

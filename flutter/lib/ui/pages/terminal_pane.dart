@@ -652,8 +652,7 @@ class _TerminalPaneState extends State<TerminalPane>
         ),
       ),
     );
-    if (!widget.connection.profile.remote &&
-        (Platform.isMacOS || Platform.isWindows)) {
+    if (Platform.isMacOS || Platform.isWindows) {
       content = WindowFileDrop(
         onDrop: (files) {
           if (_status != null || files.isEmpty) return;

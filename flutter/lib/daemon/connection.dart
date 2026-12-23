@@ -99,9 +99,9 @@ class ConnectionProfile {
   Future<void> restartDaemon(void Function(String) progress) async {
     if (remote) {
       final setup = _sshSetup;
-      final path = await setup.prepare(executable, progress);
+      final prepared = await setup.prepare(executable, progress);
       progress('Restarting daemon…');
-      await setup.restartDaemon(path);
+      await setup.restartDaemon(prepared.path);
       return;
     }
     final path = await localExecutable();
@@ -135,6 +135,7 @@ class DaemonConnection {
   Process? _forwarding;
   late final TerminalDaemonClient client;
   String? relayError;
+  String? reportedVersion;
   String? _localPath, _remotePath;
 
   Future<SessionList> connect({
@@ -143,12 +144,15 @@ class DaemonConnection {
     Future<bool> Function(String?)? confirmUpload,
   }) async {
     final setup = profile.remote ? profile._sshSetup : null;
+    var uploaded = false;
     if (setup != null) {
-      _remotePath = await setup.prepare(
+      final prepared = await setup.prepare(
         profile.executable,
         onProgress ?? (_) {},
         confirmUpload: confirmUpload,
       );
+      _remotePath = prepared.path;
+      uploaded = prepared.uploaded;
     }
     if (!profile.remote) {
       _localPath = await profile.localExecutable();
@@ -157,21 +161,37 @@ class DaemonConnection {
     final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     _listener = listener;
     listener.listen((socket) => unawaited(_forward(socket)));
-    final channel = ClientChannel(
-      '127.0.0.1',
-      port: listener.port,
-      options: const ChannelOptions(credentials: ChannelCredentials.insecure()),
-    );
-    _channel = channel;
+    if (setup != null && uploaded) {
+      final probeChannel = _relayChannel(listener.port);
+      var running = true;
+      try {
+        await _readStatus(TerminalDaemonClient(probeChannel));
+      } on GrpcError catch (error) {
+        if (error.code != StatusCode.unavailable) rethrow;
+        running = false;
+      } finally {
+        await probeChannel.terminate();
+      }
+      if (running) {
+        onProgress?.call('Restarting with the uploaded daemon…');
+        await setup.restartDaemon(_remotePath!);
+      } else {
+        onProgress?.call('Starting the uploaded daemon…');
+        await setup.startDaemon(_remotePath!);
+      }
+    }
+    final channel = _channel = _relayChannel(listener.port);
     client = TerminalDaemonClient(channel);
     onProgress?.call('Checking daemon readiness…');
     try {
       await checkCompatibility();
     } on GrpcError catch (error) {
       if (setup == null ||
+          uploaded ||
           (error.code != StatusCode.unavailable &&
-              error.code != StatusCode.deadlineExceeded))
+              error.code != StatusCode.deadlineExceeded)) {
         rethrow;
+      }
       onProgress?.call('Starting the remote daemon…');
       await setup.startDaemon(_remotePath!);
       await checkCompatibility();
@@ -180,6 +200,12 @@ class DaemonConnection {
     if (startForwards) await startPortForwarding();
     return listing;
   }
+
+  ClientChannel _relayChannel(int port) => ClientChannel(
+    '127.0.0.1',
+    port: port,
+    options: const ChannelOptions(credentials: ChannelCredentials.insecure()),
+  );
 
   Future<void> startPortForwarding() async {
     if (_closed ||
@@ -255,11 +281,19 @@ class DaemonConnection {
   String get restartCommand =>
       '${quoteShell(_remotePath ?? _localPath ?? profile.executable)} daemon restart';
 
-  Future<void> checkCompatibility() async {
-    final status = await client.status(
+  Future<DaemonStatus> _readStatus(TerminalDaemonClient rpcClient) async {
+    final status = await rpcClient.status(
       Empty(),
       options: CallOptions(timeout: const Duration(seconds: 8)),
     );
+    reportedVersion = status.version.isEmpty ? null : status.version;
+    return status;
+  }
+
+  Future<void> checkCompatibility() async =>
+      _requireCompatible(await _readStatus(client));
+
+  void _requireCompatible(DaemonStatus status) {
     if (status.version != daemonVersion) {
       final version = status.version.isEmpty
           ? 'an unknown version'

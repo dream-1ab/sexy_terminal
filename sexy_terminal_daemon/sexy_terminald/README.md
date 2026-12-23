@@ -68,6 +68,10 @@ Use `daemon start --config FILE` to select a config file. Omitting the flag uses
 
 Each session controls its own startup and restart policy. Omit `program` to use the default shell. Use `args` and `environment` to configure the child process. Each `startup_input` line is sent in order with Enter after spawn. Use a script when a later command needs to wait for an earlier command to finish. Restart modes are `never` (the default), `on_failure`, and `always`.
 
+Workspaces and sessions can each have a `metadata` object, such as `{"colorTheme": "Solarized Dark"}`. Omitted metadata defaults to an empty object. The daemon stores it with the profile and leaves interpretation to clients.
+
+The `List` RPC returns workspace metadata by name and session metadata on each session entry. `UpdateWorkspaceMetadata` and `UpdateSessionMetadata` replace the corresponding object and publish a change notification. Send `{}` to clear an object. An update keeps the running terminal attached.
+
 ## Daemon mode
 
 The daemon runs on the host where the terminal processes execute and keeps sessions running when clients disconnect.

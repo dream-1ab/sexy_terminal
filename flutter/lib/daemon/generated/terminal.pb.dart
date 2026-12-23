@@ -273,16 +273,242 @@ class RenameSessionRequest extends $pb.GeneratedMessage {
   void clearNewName() => $_clearField(2);
 }
 
+/// A JSON object encoded as UTF-8. Existing profiles default to {}.
+class ProfileMetadata extends $pb.GeneratedMessage {
+  factory ProfileMetadata({
+    $core.String? json,
+  }) {
+    final result = ProfileMetadata._();
+    if (json != null) result.json = json;
+    return result;
+  }
+
+  ProfileMetadata._();
+
+  factory ProfileMetadata.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ProfileMetadata()..mergeFromBuffer(data, registry);
+  factory ProfileMetadata.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ProfileMetadata()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ProfileMetadata',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'sexyterminal.v1'),
+      createEmptyInstance: ProfileMetadata.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'json')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ProfileMetadata clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ProfileMetadata copyWith(void Function(ProfileMetadata) updates) =>
+      super.copyWith((message) => updates(message as ProfileMetadata))
+          as ProfileMetadata;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use ProfileMetadata() / ProfileMetadata.new instead')
+  static ProfileMetadata create() => ProfileMetadata._();
+  static $pb.GeneratedMessage $_createMessage() => ProfileMetadata._();
+  @$core.override
+  ProfileMetadata createEmptyInstance() => ProfileMetadata._();
+  @$core.pragma('dart2js:noInline')
+  static ProfileMetadata getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<ProfileMetadata>(
+          ProfileMetadata.$_createMessage);
+  static ProfileMetadata? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get json => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set json($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasJson() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearJson() => $_clearField(1);
+}
+
+/// Each update replaces the complete object. Send {} to clear it.
+class UpdateWorkspaceMetadataRequest extends $pb.GeneratedMessage {
+  factory UpdateWorkspaceMetadataRequest({
+    WorkspaceRef? workspace,
+    ProfileMetadata? metadata,
+  }) {
+    final result = UpdateWorkspaceMetadataRequest._();
+    if (workspace != null) result.workspace = workspace;
+    if (metadata != null) result.metadata = metadata;
+    return result;
+  }
+
+  UpdateWorkspaceMetadataRequest._();
+
+  factory UpdateWorkspaceMetadataRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateWorkspaceMetadataRequest()..mergeFromBuffer(data, registry);
+  factory UpdateWorkspaceMetadataRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateWorkspaceMetadataRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateWorkspaceMetadataRequest',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'sexyterminal.v1'),
+      createEmptyInstance: UpdateWorkspaceMetadataRequest.$_createMessage)
+    ..aOM<WorkspaceRef>(1, _omitFieldNames ? '' : 'workspace',
+        subBuilder: WorkspaceRef.$_createMessage)
+    ..aOM<ProfileMetadata>(2, _omitFieldNames ? '' : 'metadata',
+        subBuilder: ProfileMetadata.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateWorkspaceMetadataRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateWorkspaceMetadataRequest copyWith(
+          void Function(UpdateWorkspaceMetadataRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as UpdateWorkspaceMetadataRequest))
+          as UpdateWorkspaceMetadataRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use UpdateWorkspaceMetadataRequest() / UpdateWorkspaceMetadataRequest.new instead')
+  static UpdateWorkspaceMetadataRequest create() =>
+      UpdateWorkspaceMetadataRequest._();
+  static $pb.GeneratedMessage $_createMessage() =>
+      UpdateWorkspaceMetadataRequest._();
+  @$core.override
+  UpdateWorkspaceMetadataRequest createEmptyInstance() =>
+      UpdateWorkspaceMetadataRequest._();
+  @$core.pragma('dart2js:noInline')
+  static UpdateWorkspaceMetadataRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<UpdateWorkspaceMetadataRequest>(
+          UpdateWorkspaceMetadataRequest.$_createMessage);
+  static UpdateWorkspaceMetadataRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  WorkspaceRef get workspace => $_getN(0);
+  @$pb.TagNumber(1)
+  set workspace(WorkspaceRef value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasWorkspace() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearWorkspace() => $_clearField(1);
+  @$pb.TagNumber(1)
+  WorkspaceRef ensureWorkspace() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  ProfileMetadata get metadata => $_getN(1);
+  @$pb.TagNumber(2)
+  set metadata(ProfileMetadata value) => $_setField(2, value);
+  @$pb.TagNumber(2)
+  $core.bool hasMetadata() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearMetadata() => $_clearField(2);
+  @$pb.TagNumber(2)
+  ProfileMetadata ensureMetadata() => $_ensure(1);
+}
+
+class UpdateSessionMetadataRequest extends $pb.GeneratedMessage {
+  factory UpdateSessionMetadataRequest({
+    SessionRef? session,
+    ProfileMetadata? metadata,
+  }) {
+    final result = UpdateSessionMetadataRequest._();
+    if (session != null) result.session = session;
+    if (metadata != null) result.metadata = metadata;
+    return result;
+  }
+
+  UpdateSessionMetadataRequest._();
+
+  factory UpdateSessionMetadataRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateSessionMetadataRequest()..mergeFromBuffer(data, registry);
+  factory UpdateSessionMetadataRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateSessionMetadataRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateSessionMetadataRequest',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'sexyterminal.v1'),
+      createEmptyInstance: UpdateSessionMetadataRequest.$_createMessage)
+    ..aOM<SessionRef>(1, _omitFieldNames ? '' : 'session',
+        subBuilder: SessionRef.$_createMessage)
+    ..aOM<ProfileMetadata>(2, _omitFieldNames ? '' : 'metadata',
+        subBuilder: ProfileMetadata.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateSessionMetadataRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateSessionMetadataRequest copyWith(
+          void Function(UpdateSessionMetadataRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as UpdateSessionMetadataRequest))
+          as UpdateSessionMetadataRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use UpdateSessionMetadataRequest() / UpdateSessionMetadataRequest.new instead')
+  static UpdateSessionMetadataRequest create() =>
+      UpdateSessionMetadataRequest._();
+  static $pb.GeneratedMessage $_createMessage() =>
+      UpdateSessionMetadataRequest._();
+  @$core.override
+  UpdateSessionMetadataRequest createEmptyInstance() =>
+      UpdateSessionMetadataRequest._();
+  @$core.pragma('dart2js:noInline')
+  static UpdateSessionMetadataRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<UpdateSessionMetadataRequest>(
+          UpdateSessionMetadataRequest.$_createMessage);
+  static UpdateSessionMetadataRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  SessionRef get session => $_getN(0);
+  @$pb.TagNumber(1)
+  set session(SessionRef value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasSession() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSession() => $_clearField(1);
+  @$pb.TagNumber(1)
+  SessionRef ensureSession() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  ProfileMetadata get metadata => $_getN(1);
+  @$pb.TagNumber(2)
+  set metadata(ProfileMetadata value) => $_setField(2, value);
+  @$pb.TagNumber(2)
+  $core.bool hasMetadata() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearMetadata() => $_clearField(2);
+  @$pb.TagNumber(2)
+  ProfileMetadata ensureMetadata() => $_ensure(1);
+}
+
 class SessionInfo extends $pb.GeneratedMessage {
   factory SessionInfo({
     SessionRef? session,
     $core.String? id,
     $core.bool? running,
+    ProfileMetadata? metadata,
   }) {
     final result = SessionInfo._();
     if (session != null) result.session = session;
     if (id != null) result.id = id;
     if (running != null) result.running = running;
+    if (metadata != null) result.metadata = metadata;
     return result;
   }
 
@@ -304,6 +530,8 @@ class SessionInfo extends $pb.GeneratedMessage {
         subBuilder: SessionRef.$_createMessage)
     ..aOS(2, _omitFieldNames ? '' : 'id')
     ..aOB(3, _omitFieldNames ? '' : 'running')
+    ..aOM<ProfileMetadata>(4, _omitFieldNames ? '' : 'metadata',
+        subBuilder: ProfileMetadata.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -356,16 +584,31 @@ class SessionInfo extends $pb.GeneratedMessage {
   $core.bool hasRunning() => $_has(2);
   @$pb.TagNumber(3)
   void clearRunning() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  ProfileMetadata get metadata => $_getN(3);
+  @$pb.TagNumber(4)
+  set metadata(ProfileMetadata value) => $_setField(4, value);
+  @$pb.TagNumber(4)
+  $core.bool hasMetadata() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearMetadata() => $_clearField(4);
+  @$pb.TagNumber(4)
+  ProfileMetadata ensureMetadata() => $_ensure(3);
 }
 
 class SessionList extends $pb.GeneratedMessage {
   factory SessionList({
     $core.Iterable<SessionInfo>? sessions,
     $core.Iterable<$core.String>? workspaces,
+    $core.Iterable<$core.MapEntry<$core.String, ProfileMetadata>>?
+        workspaceMetadata,
   }) {
     final result = SessionList._();
     if (sessions != null) result.sessions.addAll(sessions);
     if (workspaces != null) result.workspaces.addAll(workspaces);
+    if (workspaceMetadata != null)
+      result.workspaceMetadata.addEntries(workspaceMetadata);
     return result;
   }
 
@@ -386,6 +629,14 @@ class SessionList extends $pb.GeneratedMessage {
     ..pPM<SessionInfo>(1, _omitFieldNames ? '' : 'sessions',
         subBuilder: SessionInfo.$_createMessage)
     ..pPS(2, _omitFieldNames ? '' : 'workspaces')
+    ..m<$core.String, ProfileMetadata>(
+        3, _omitFieldNames ? '' : 'workspaceMetadata',
+        entryClassName: 'SessionList.WorkspaceMetadataEntry',
+        keyFieldType: $pb.PbFieldType.OS,
+        valueFieldType: $pb.PbFieldType.OM,
+        valueCreator: ProfileMetadata.$_createMessage,
+        valueDefaultOrMaker: ProfileMetadata.getDefault,
+        packageName: const $pb.PackageName('sexyterminal.v1'))
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -415,6 +666,9 @@ class SessionList extends $pb.GeneratedMessage {
 
   @$pb.TagNumber(2)
   $pb.PbList<$core.String> get workspaces => $_getList(1);
+
+  @$pb.TagNumber(3)
+  $pb.PbMap<$core.String, ProfileMetadata> get workspaceMetadata => $_getMap(2);
 }
 
 class CreateSession extends $pb.GeneratedMessage {
