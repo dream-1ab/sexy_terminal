@@ -1,9 +1,12 @@
-use std::io;
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 use tokio::{sync::watch, task::JoinHandle};
 
 use super::{
-    terminal_connection::{TerminalConnection, TerminalHandle},
+    terminal_connection::{TerminalConnection, TerminalHandle, TerminalSize},
     terminal_input::{Key, Modifiers, TerminalCommand},
     workspace_profile::SessionProfile,
 };
@@ -19,6 +22,7 @@ impl TerminalSession {
     pub fn start(
         profile: SessionProfile,
         changes: watch::Sender<crate::rpc::ChangeNotice>,
+        size: Arc<Mutex<TerminalSize>>,
     ) -> Self {
         let (stop, mut stop_rx) = watch::channel(());
         let (active_tx, active) = watch::channel(None);
@@ -31,8 +35,9 @@ impl TerminalSession {
                 let command = profile.command();
                 let id = profile.id.clone();
                 let name = profile.name.clone();
+                let size = Arc::clone(&size);
                 let started = tokio::task::spawn_blocking(move || {
-                    TerminalConnection::new(id, name, 80, 24).try_start(command)
+                    TerminalConnection::with_size(id, name, size).try_start(command)
                 })
                 .await;
                 let success = match started {

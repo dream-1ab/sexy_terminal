@@ -138,6 +138,15 @@ class DockManager extends Notifier<DockLayout> {
     _persist();
   }
 
+  /// Select a panel wherever it is docked.
+  bool activatePanel(String panelId) {
+    final group = _findPanelGroup(state.root, panelId);
+    if (group == null) return false;
+    final index = group.panels.indexWhere((panel) => panel.id == panelId);
+    if (index != group.activeIndex) setActiveIndex(group.id, index);
+    return true;
+  }
+
   /// Reorder a panel within a group (intra-group tab drag).
   void reorderPanel(String groupId, int oldIndex, int newIndex) {
     final current = state;
@@ -250,16 +259,15 @@ class DockManager extends Notifier<DockLayout> {
     };
   }
 
-  DockPanel? _findPanelInTree(DockNode? node, String panelId) {
-    if (node == null) return null;
+  DockPanel? _findPanelInTree(DockNode? node, String panelId) =>
+      _findPanelGroup(node, panelId)?.panels.firstWhere((p) => p.id == panelId);
+
+  DockGroup? _findPanelGroup(DockNode? node, String panelId) {
     return switch (node) {
-      DockGroup(:final panels) =>
-        panels.where((p) => p.id == panelId).firstOrNull,
+      DockGroup(:final panels) when panels.any((p) => p.id == panelId) => node,
       DockSplit(:final children) =>
-        children
-            .map((c) => _findPanelInTree(c, panelId))
-            .where((p) => p != null)
-            .firstOrNull,
+        children.map((c) => _findPanelGroup(c, panelId)).nonNulls.firstOrNull,
+      _ => null,
     };
   }
 

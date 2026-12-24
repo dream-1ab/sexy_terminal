@@ -70,16 +70,83 @@ const DaemonStatus$json = {
       '17': true
     },
     {'1': 'version', '3': 2, '4': 1, '5': 9, '10': 'version'},
+    {
+      '1': 'executable',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '9': 1,
+      '10': 'executable',
+      '17': true
+    },
+    {
+      '1': 'hostname',
+      '3': 4,
+      '4': 1,
+      '5': 9,
+      '9': 2,
+      '10': 'hostname',
+      '17': true
+    },
+    {
+      '1': 'operating_system',
+      '3': 5,
+      '4': 1,
+      '5': 9,
+      '9': 3,
+      '10': 'operatingSystem',
+      '17': true
+    },
+    {
+      '1': 'architecture',
+      '3': 6,
+      '4': 1,
+      '5': 9,
+      '9': 4,
+      '10': 'architecture',
+      '17': true
+    },
+    {
+      '1': 'kernel_version',
+      '3': 7,
+      '4': 1,
+      '5': 9,
+      '9': 5,
+      '10': 'kernelVersion',
+      '17': true
+    },
+    {
+      '1': 'working_directory',
+      '3': 8,
+      '4': 1,
+      '5': 9,
+      '9': 6,
+      '10': 'workingDirectory',
+      '17': true
+    },
   ],
   '8': [
     {'1': '_profiles'},
+    {'1': '_executable'},
+    {'1': '_hostname'},
+    {'1': '_operating_system'},
+    {'1': '_architecture'},
+    {'1': '_kernel_version'},
+    {'1': '_working_directory'},
   ],
 };
 
 /// Descriptor for `DaemonStatus`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List daemonStatusDescriptor = $convert.base64Decode(
     'CgxEYWVtb25TdGF0dXMSHwoIcHJvZmlsZXMYASABKAlIAFIIcHJvZmlsZXOIAQESGAoHdmVyc2'
-    'lvbhgCIAEoCVIHdmVyc2lvbkILCglfcHJvZmlsZXM=');
+    'lvbhgCIAEoCVIHdmVyc2lvbhIjCgpleGVjdXRhYmxlGAMgASgJSAFSCmV4ZWN1dGFibGWIAQES'
+    'HwoIaG9zdG5hbWUYBCABKAlIAlIIaG9zdG5hbWWIAQESLgoQb3BlcmF0aW5nX3N5c3RlbRgFIA'
+    'EoCUgDUg9vcGVyYXRpbmdTeXN0ZW2IAQESJwoMYXJjaGl0ZWN0dXJlGAYgASgJSARSDGFyY2hp'
+    'dGVjdHVyZYgBARIqCg5rZXJuZWxfdmVyc2lvbhgHIAEoCUgFUg1rZXJuZWxWZXJzaW9uiAEBEj'
+    'AKEXdvcmtpbmdfZGlyZWN0b3J5GAggASgJSAZSEHdvcmtpbmdEaXJlY3RvcnmIAQFCCwoJX3By'
+    'b2ZpbGVzQg0KC19leGVjdXRhYmxlQgsKCV9ob3N0bmFtZUITChFfb3BlcmF0aW5nX3N5c3RlbU'
+    'IPCg1fYXJjaGl0ZWN0dXJlQhEKD19rZXJuZWxfdmVyc2lvbkIUChJfd29ya2luZ19kaXJlY3Rv'
+    'cnk=');
 
 @$core.Deprecated('Use sessionRefDescriptor instead')
 const SessionRef$json = {

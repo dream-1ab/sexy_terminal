@@ -15,7 +15,11 @@ import 'dart:core' as $core;
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
+import 'monitoring.pbenum.dart';
+
 export 'package:protobuf/protobuf.dart' show GeneratedMessageGenericExtensions;
+
+export 'monitoring.pbenum.dart';
 
 class MonitorRequest extends $pb.GeneratedMessage {
   factory MonitorRequest({
@@ -84,6 +88,7 @@ class SystemSnapshot extends $pb.GeneratedMessage {
     $fixnum.Int64? processCount,
     GpuMetrics? gpus,
     $core.bool? processesTruncated,
+    GpuDiagnostic? gpuDiagnostic,
   }) {
     final result = SystemSnapshot._();
     if (sampledAtUnixMs != null) result.sampledAtUnixMs = sampledAtUnixMs;
@@ -94,6 +99,7 @@ class SystemSnapshot extends $pb.GeneratedMessage {
     if (gpus != null) result.gpus = gpus;
     if (processesTruncated != null)
       result.processesTruncated = processesTruncated;
+    if (gpuDiagnostic != null) result.gpuDiagnostic = gpuDiagnostic;
     return result;
   }
 
@@ -126,6 +132,8 @@ class SystemSnapshot extends $pb.GeneratedMessage {
     ..aOM<GpuMetrics>(6, _omitFieldNames ? '' : 'gpus',
         subBuilder: GpuMetrics.$_createMessage)
     ..aOB(7, _omitFieldNames ? '' : 'processesTruncated')
+    ..aOM<GpuDiagnostic>(8, _omitFieldNames ? '' : 'gpuDiagnostic',
+        subBuilder: GpuDiagnostic.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -213,6 +221,88 @@ class SystemSnapshot extends $pb.GeneratedMessage {
   $core.bool hasProcessesTruncated() => $_has(6);
   @$pb.TagNumber(7)
   void clearProcessesTruncated() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  GpuDiagnostic get gpuDiagnostic => $_getN(7);
+  @$pb.TagNumber(8)
+  set gpuDiagnostic(GpuDiagnostic value) => $_setField(8, value);
+  @$pb.TagNumber(8)
+  $core.bool hasGpuDiagnostic() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearGpuDiagnostic() => $_clearField(8);
+  @$pb.TagNumber(8)
+  GpuDiagnostic ensureGpuDiagnostic() => $_ensure(7);
+}
+
+class GpuDiagnostic extends $pb.GeneratedMessage {
+  factory GpuDiagnostic({
+    GpuDiagnostic_Reason? reason,
+    $core.String? detail,
+  }) {
+    final result = GpuDiagnostic._();
+    if (reason != null) result.reason = reason;
+    if (detail != null) result.detail = detail;
+    return result;
+  }
+
+  GpuDiagnostic._();
+
+  factory GpuDiagnostic.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      GpuDiagnostic()..mergeFromBuffer(data, registry);
+  factory GpuDiagnostic.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      GpuDiagnostic()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'GpuDiagnostic',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'sexyterminal.monitoring.v1'),
+      createEmptyInstance: GpuDiagnostic.$_createMessage)
+    ..aE<GpuDiagnostic_Reason>(1, _omitFieldNames ? '' : 'reason',
+        enumValues: GpuDiagnostic_Reason.values)
+    ..aOS(2, _omitFieldNames ? '' : 'detail')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  GpuDiagnostic clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  GpuDiagnostic copyWith(void Function(GpuDiagnostic) updates) =>
+      super.copyWith((message) => updates(message as GpuDiagnostic))
+          as GpuDiagnostic;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use GpuDiagnostic() / GpuDiagnostic.new instead')
+  static GpuDiagnostic create() => GpuDiagnostic._();
+  static $pb.GeneratedMessage $_createMessage() => GpuDiagnostic._();
+  @$core.override
+  GpuDiagnostic createEmptyInstance() => GpuDiagnostic._();
+  @$core.pragma('dart2js:noInline')
+  static GpuDiagnostic getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<GpuDiagnostic>(
+          GpuDiagnostic.$_createMessage);
+  static GpuDiagnostic? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  GpuDiagnostic_Reason get reason => $_getN(0);
+  @$pb.TagNumber(1)
+  set reason(GpuDiagnostic_Reason value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasReason() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearReason() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get detail => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set detail($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasDetail() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearDetail() => $_clearField(2);
 }
 
 class CpuMetrics extends $pb.GeneratedMessage {
@@ -582,6 +672,7 @@ class GpuDevice extends $pb.GeneratedMessage {
     $fixnum.Int64? memoryUsedBytes,
     $core.double? temperatureCelsius,
     $core.double? powerWatts,
+    $core.double? fanSpeedPercent,
   }) {
     final result = GpuDevice._();
     if (id != null) result.id = id;
@@ -593,6 +684,7 @@ class GpuDevice extends $pb.GeneratedMessage {
     if (temperatureCelsius != null)
       result.temperatureCelsius = temperatureCelsius;
     if (powerWatts != null) result.powerWatts = powerWatts;
+    if (fanSpeedPercent != null) result.fanSpeedPercent = fanSpeedPercent;
     return result;
   }
 
@@ -623,6 +715,8 @@ class GpuDevice extends $pb.GeneratedMessage {
     ..aD(6, _omitFieldNames ? '' : 'temperatureCelsius',
         fieldType: $pb.PbFieldType.OF)
     ..aD(7, _omitFieldNames ? '' : 'powerWatts', fieldType: $pb.PbFieldType.OF)
+    ..aD(8, _omitFieldNames ? '' : 'fanSpeedPercent',
+        fieldType: $pb.PbFieldType.OF)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -707,6 +801,16 @@ class GpuDevice extends $pb.GeneratedMessage {
   $core.bool hasPowerWatts() => $_has(6);
   @$pb.TagNumber(7)
   void clearPowerWatts() => $_clearField(7);
+
+  /// Driver-reported fan speed as a percentage of the maximum.
+  @$pb.TagNumber(8)
+  $core.double get fanSpeedPercent => $_getN(7);
+  @$pb.TagNumber(8)
+  set fanSpeedPercent($core.double value) => $_setFloat(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasFanSpeedPercent() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearFanSpeedPercent() => $_clearField(8);
 }
 
 class HardwareInfoRequest extends $pb.GeneratedMessage {

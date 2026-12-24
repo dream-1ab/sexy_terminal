@@ -18,7 +18,7 @@ class ConnectionGroup {
   final ConnectionProfile profile;
   DaemonConnection? connection;
   SessionList? listing;
-  String? lastDaemonVersion;
+  DaemonStatus? lastDaemonStatus;
   String? error;
   bool loading = false;
   StreamSubscription<ChangeNotice>? updates;
@@ -33,8 +33,8 @@ class ConnectionGroup {
       : 'Disconnected';
 
   String? get daemonVersionLabel {
-    final version = lastDaemonVersion;
-    if (version == null) return null;
+    final version = lastDaemonStatus?.version;
+    if (version == null || version.isEmpty) return null;
     return '${connected ? 'Daemon' : 'Last reported daemon'} $version';
   }
 
@@ -146,7 +146,7 @@ class AppState extends ChangeNotifier {
       if (replacing != null) _ensureEditable(replacing);
       final group = ConnectionGroup(profile)
         ..connection = connection
-        ..lastDaemonVersion = connection.reportedVersion
+        ..lastDaemonStatus = connection.reportedStatus
         ..listing = listing;
       final updated = [...connections];
       if (replacing == null) {
@@ -263,8 +263,8 @@ class AppState extends ChangeNotifier {
       group.error = [error.toString(), ?connection.relayError].join('\n');
       if (group.connection == null) await connection.close();
     } finally {
-      group.lastDaemonVersion =
-          connection.reportedVersion ?? group.lastDaemonVersion;
+      group.lastDaemonStatus =
+          connection.reportedStatus ?? group.lastDaemonStatus;
       group.loading = false;
       if (!_closing) notifyListeners();
     }

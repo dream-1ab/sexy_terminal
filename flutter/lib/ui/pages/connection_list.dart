@@ -1,3 +1,4 @@
+import 'package:material_ui/material_ui.dart' show SelectableText;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoIcons;
 import 'package:macos_ui/macos_ui.dart';
@@ -8,6 +9,8 @@ import '../../daemon/connection.dart';
 import '../../daemon/ssh_setup.dart';
 import '../components/app_context_menu.dart';
 import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
+import '../components/form_text_field.dart';
+import 'connection_details.dart';
 
 import 'package:grpc/grpc.dart' show CallOptions;
 
@@ -103,6 +106,11 @@ class _ConnectionListState extends State<ConnectionList> {
                             globalPosition: position,
                             actions: [
                               AppContextMenuAction(
+                                label: 'Connection details',
+                                onSelected: () =>
+                                    showConnectionDetails(context, group),
+                              ),
+                              AppContextMenuAction(
                                 label: 'Edit connection',
                                 onSelected: () =>
                                     _add(context, state, group: group),
@@ -117,12 +125,18 @@ class _ConnectionListState extends State<ConnectionList> {
                         ),
                     ],
                   ),
-                  if (group.daemonVersionLabel case final version?)
+                  if (group.lastDaemonStatus case final status?)
                     Text(
-                      version,
+                      [
+                        if (status.operatingSystem.isNotEmpty)
+                          status.operatingSystem,
+                        if (status.architecture.isNotEmpty) status.architecture,
+                        if (group.daemonVersionLabel case final version?)
+                          version,
+                      ].join(' · '),
                       style: MacosTheme.of(context).typography.caption1,
                     ),
-                  if (group.error case final error?) Text(error),
+                  if (group.error case final error?) SelectableText(error),
                   if (_available(group) &&
                       group.listing?.workspaces.isEmpty == true)
                     const Text('No workspaces yet.'),
@@ -304,7 +318,7 @@ class _ConnectionListState extends State<ConnectionList> {
               size: 40,
             ),
             title: const Text('Workspace change failed'),
-            message: Text('$error'),
+            message: SelectableText('$error'),
             primaryButton: PushButton(
               controlSize: ControlSize.large,
               onPressed: () => Navigator.pop(context),
@@ -353,7 +367,7 @@ class _ConnectionListState extends State<ConnectionList> {
             size: 36,
           ),
           title: const Text('Could not delete connection'),
-          message: Text('$error'),
+          message: SelectableText('$error'),
           primaryButton: PushButton(
             controlSize: ControlSize.large,
             onPressed: () => Navigator.pop(context),
@@ -435,6 +449,17 @@ class _ConnectionListState extends State<ConnectionList> {
                         );
                       },
                     ),
+                  if (group != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: PushButton(
+                        controlSize: ControlSize.small,
+                        onPressed: progress == null
+                            ? () => showConnectionDetails(context, group)
+                            : null,
+                        child: const Text('Connection details'),
+                      ),
+                    ),
                   MacosPopupButton<bool>(
                     value: remote,
                     items: const [
@@ -448,21 +473,27 @@ class _ConnectionListState extends State<ConnectionList> {
                         ? (value) => setState(() => remote = value ?? false)
                         : null,
                   ),
-                  MacosTextField(
+                  FormTextField(
                     controller: label,
+                    enabled: progress == null,
                     placeholder: 'Connection label',
                   ),
-                  MacosTextField(
+                  FormTextField(
                     controller: path,
                     placeholder: 'Daemon executable path (optional)',
                     enabled: progress == null,
                   ),
                   if (remote) ...[
-                    MacosTextField(
+                    FormTextField(
                       controller: host,
+                      enabled: progress == null,
                       placeholder: 'SSH host alias or user@host',
                     ),
-                    MacosTextField(controller: port, placeholder: 'SSH port'),
+                    FormTextField(
+                      controller: port,
+                      placeholder: 'SSH port',
+                      enabled: progress == null,
+                    ),
                     Row(
                       children: [
                         const Expanded(child: Text('SSH compression')),
@@ -527,7 +558,7 @@ class _ConnectionListState extends State<ConnectionList> {
                                   Row(
                                     children: [
                                       Expanded(
-                                        child: MacosTextField(
+                                        child: FormTextField(
                                           controller: rule.listen,
                                           placeholder: 'Listen port',
                                           enabled: progress == null,
@@ -536,7 +567,7 @@ class _ConnectionListState extends State<ConnectionList> {
                                       const SizedBox(width: 6),
                                       Expanded(
                                         flex: 2,
-                                        child: MacosTextField(
+                                        child: FormTextField(
                                           controller: rule.host,
                                           placeholder: 'Destination host',
                                           enabled: progress == null,
@@ -544,7 +575,7 @@ class _ConnectionListState extends State<ConnectionList> {
                                       ),
                                       const SizedBox(width: 6),
                                       Expanded(
-                                        child: MacosTextField(
+                                        child: FormTextField(
                                           controller: rule.port,
                                           placeholder: 'Destination port',
                                           enabled: progress == null,
@@ -571,7 +602,7 @@ class _ConnectionListState extends State<ConnectionList> {
                     ),
                   ],
                   if (progress != null) Text(progress!),
-                  if (error != null) Text(error!),
+                  if (error != null) SelectableText(error!),
                   const SizedBox(height: 12),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,

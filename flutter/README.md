@@ -8,7 +8,9 @@ Profiles belong to the daemon. Use **Session settings** in a tab to edit its sav
 
 ## Daemon builds and SSH setup
 
-Run `bash flutter/tool/build_daemon.sh` from the repository root to refresh the executables in `prebuild_binaries/sexy_terminald/`. The script uses Zig and `cargo-zigbuild` for the Linux musl and Windows builds. For packaged desktop builds, put those files in `daemon-binaries/` beside the Flutter executable or in `Contents/Resources/daemon-binaries/` on macOS.
+Run `bash flutter/tool/build_daemon.sh` from the repository root before packaging Flutter. The script uses Zig and `cargo-zigbuild` for the Linux musl and Windows builds and builds the native macOS daemon when run on macOS. It stages the outputs in `flutter/assets/daemon-binaries/` for bundling and keeps standalone copies in `prebuild_binaries/sexy_terminald/`.
+
+Flutter extracts the appropriate bundled binary into its application-support directory on demand. For Linux SSH hosts, it uploads the matching Linux build when the user approves installation or an update. For signed macOS releases, sign the native daemon before packaging the asset and verify that it launches after extraction.
 
 In **Add connection → SSH**, the daemon executable path is optional. The app checks the remote executable with `--version`. If it is missing or the version differs from the client’s expected version, setup asks before uploading the matching Linux build. It checks the temporary file’s length and version, then renames it to `~/.local/share/sexy_terminald/bin/sexy_terminald`. The setup starts the daemon if needed and verifies the gRPC connection through the SSH relay before saving the connection. If an older daemon is still running, restart it with the updated executable before reconnecting.
 

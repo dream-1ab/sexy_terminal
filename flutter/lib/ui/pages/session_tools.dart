@@ -1,12 +1,14 @@
 import 'dart:convert';
 
 import 'package:fixnum/fixnum.dart';
+import 'package:material_ui/material_ui.dart' show SelectableText;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:macos_ui/macos_ui.dart';
 import 'package:grpc/grpc.dart' show CallOptions;
 
 import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
+import '../components/form_text_field.dart';
 
 const _options = Duration(seconds: 8);
 
@@ -35,7 +37,7 @@ Future<void> editSessionProfile(
             size: 36,
           ),
           title: const Text('Could not load session profile'),
-          message: Text('$error'),
+          message: SelectableText('$error'),
           primaryButton: PushButton(
             controlSize: ControlSize.large,
             onPressed: () => Navigator.pop(context),
@@ -214,7 +216,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         'Changes apply the next time the terminal starts.',
                       ),
                     ),
-                    if (_error case final error?) Text(error),
+                    if (_error case final error?) SelectableText(error),
                   ],
                 ),
               ),
@@ -275,7 +277,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                   key: ObjectKey(entry),
                   children: [
                     Expanded(
-                      child: MacosTextField(
+                      child: FormTextField(
                         controller: entry.keyController,
                         placeholder: 'Key',
                         enabled: !_saving,
@@ -283,7 +285,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: MacosTextField(
+                      child: FormTextField(
                         controller: entry.valueController,
                         placeholder: 'Value',
                         enabled: !_saving,
@@ -322,7 +324,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       children: [
         Text(label),
         const SizedBox(height: 4),
-        MacosTextField(
+        FormTextField(
           controller: controller,
           enabled: !_saving,
           maxLines: lines,

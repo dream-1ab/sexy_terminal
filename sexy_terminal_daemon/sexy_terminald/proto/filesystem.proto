@@ -6,6 +6,7 @@ service FileSystem {
   rpc ListDirectory(PathRequest) returns (stream DirectoryEntry);
   rpc Stat(PathRequest) returns (FileMetadata);
   rpc CreateDirectory(CreateDirectoryRequest) returns (MutationResponse);
+  rpc Copy(CopyRequest) returns (MutationResponse);
   rpc Move(MoveRequest) returns (MutationResponse);
   rpc Remove(RemoveRequest) returns (MutationResponse);
   // Clients write full downloads to a local .part file and rename after successful EOF.
@@ -32,7 +33,8 @@ message FileMetadata {
 }
 message DirectoryEntry { string name = 1; FileMetadata metadata = 2; }
 message CreateDirectoryRequest { string path = 1; bool parents = 2; }
-message MoveRequest { string source = 1; string destination = 2; }
+message CopyRequest { string source = 1; string destination = 2; }
+message MoveRequest { string source = 1; string destination = 2; bool no_replace = 3; }
 message RemoveRequest { string path = 1; bool recursive = 2; }
 message MutationResponse {}
 message DownloadRequest {

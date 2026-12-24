@@ -6,6 +6,8 @@ import 'dart:ffi' show Abi;
 import 'package:grpc/grpc.dart';
 
 import '../app_log.dart';
+import 'generated/filesystem.pbgrpc.dart';
+import 'generated/monitoring.pbgrpc.dart';
 import 'generated/terminal.pbgrpc.dart';
 import 'daemon_binaries.dart';
 import 'ssh_setup.dart';
@@ -134,8 +136,10 @@ class DaemonConnection {
   bool _closed = false;
   Process? _forwarding;
   late final TerminalDaemonClient client;
+  late final FileSystemClient files = FileSystemClient(_channel!);
+  late final SystemMonitorClient monitor = SystemMonitorClient(_channel!);
   String? relayError;
-  String? reportedVersion;
+  DaemonStatus? reportedStatus;
   String? _localPath, _remotePath;
 
   Future<SessionList> connect({
@@ -161,23 +165,39 @@ class DaemonConnection {
     final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     _listener = listener;
     listener.listen((socket) => unawaited(_forward(socket)));
-    if (setup != null && uploaded) {
+    if (setup != null) {
       final probeChannel = _relayChannel(listener.port);
-      var running = true;
+      DaemonStatus? running;
       try {
-        await _readStatus(TerminalDaemonClient(probeChannel));
+        running = await _readStatus(TerminalDaemonClient(probeChannel));
       } on GrpcError catch (error) {
-        if (error.code != StatusCode.unavailable) rethrow;
-        running = false;
+        if (error.code != StatusCode.unavailable &&
+            error.code != StatusCode.deadlineExceeded &&
+            error.code != StatusCode.unknown) {
+          rethrow;
+        }
       } finally {
         await probeChannel.terminate();
       }
-      if (running) {
-        onProgress?.call('Restarting with the uploaded daemon…');
-        await setup.restartDaemon(_remotePath!);
-      } else {
-        onProgress?.call('Starting the uploaded daemon…');
-        await setup.startDaemon(_remotePath!);
+      if (running == null || uploaded) {
+        final path = _remotePath!;
+        final action = running == null ? 'start' : 'restart';
+        onProgress?.call(
+          running == null
+              ? 'Starting the remote daemon…'
+              : 'Restarting with the uploaded daemon…',
+        );
+        try {
+          if (running == null) {
+            await setup.startDaemon(path);
+          } else {
+            await setup.restartDaemon(path);
+          }
+        } catch (error) {
+          throw StateError(
+            'SSH connected to ${profile.host}, but $path could not $action the daemon: $error',
+          );
+        }
       }
     }
     final channel = _channel = _relayChannel(listener.port);
@@ -186,15 +206,10 @@ class DaemonConnection {
     try {
       await checkCompatibility();
     } on GrpcError catch (error) {
-      if (setup == null ||
-          uploaded ||
-          (error.code != StatusCode.unavailable &&
-              error.code != StatusCode.deadlineExceeded)) {
-        rethrow;
-      }
-      onProgress?.call('Starting the remote daemon…');
-      await setup.startDaemon(_remotePath!);
-      await checkCompatibility();
+      final endpoint = profile.remote
+          ? '${profile.host}:${profile.port} over SSH'
+          : 'localhost';
+      throw StateError('Daemon status RPC failed on $endpoint: $error');
     }
     final listing = await list();
     if (startForwards) await startPortForwarding();
@@ -204,7 +219,12 @@ class DaemonConnection {
   ClientChannel _relayChannel(int port) => ClientChannel(
     '127.0.0.1',
     port: port,
-    options: const ChannelOptions(credentials: ChannelCredentials.insecure()),
+    options: ChannelOptions(
+      credentials: const ChannelCredentials.insecure(),
+      codecRegistry: profile.remote
+          ? CodecRegistry(codecs: const [IdentityCodec(), GzipCodec()])
+          : null,
+    ),
   );
 
   Future<void> startPortForwarding() async {
@@ -286,7 +306,7 @@ class DaemonConnection {
       Empty(),
       options: CallOptions(timeout: const Duration(seconds: 8)),
     );
-    reportedVersion = status.version.isEmpty ? null : status.version;
+    reportedStatus = status;
     return status;
   }
 

@@ -76,6 +76,7 @@ mod nvidia {
                         .ok()
                         .map(|value| value as f32),
                     power_watts: device.power_usage().ok().map(|value| value as f32 / 1000.0),
+                    fan_speed_percent: device.fan_speed(0).ok().map(|value| value as f32),
                 }
             })?,
         })
@@ -95,7 +96,8 @@ pub(super) async fn inventory() -> Option<rpc::GpuInventory> {
     }
     Some(rpc::GpuInventory {
         devices: smi::metrics()
-            .await?
+            .await
+            .ok()?
             .devices
             .into_iter()
             .map(|device| rpc::GpuInfo {
@@ -114,7 +116,7 @@ pub(super) async fn inventory() -> Option<rpc::GpuInventory> {
     None
 }
 
-pub(super) async fn metrics() -> Option<rpc::GpuMetrics> {
+pub(super) async fn metrics() -> Result<rpc::GpuMetrics, rpc::GpuDiagnostic> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     if let Some(metrics) = tokio::task::spawn_blocking(nvidia::metrics)
         .await
@@ -122,10 +124,20 @@ pub(super) async fn metrics() -> Option<rpc::GpuMetrics> {
         .flatten()
         .filter(|metrics| !metrics.devices.is_empty())
     {
-        return Some(metrics);
+        return Ok(metrics);
     }
     #[cfg(any(target_os = "linux", windows))]
     return smi::metrics().await;
     #[cfg(not(any(target_os = "linux", windows)))]
-    None
+    Err(rpc::GpuDiagnostic {
+        reason: rpc::gpu_diagnostic::Reason::UnsupportedPlatform.into(),
+        detail: if cfg!(target_os = "macos") {
+            "Metal provides GPU inventory here. The daemon has no macOS live GPU collector.".into()
+        } else {
+            format!(
+                "The daemon has no live GPU collector for {}.",
+                std::env::consts::OS
+            )
+        },
+    })
 }

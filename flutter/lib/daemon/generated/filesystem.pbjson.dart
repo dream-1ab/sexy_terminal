@@ -158,19 +158,34 @@ final $typed_data.Uint8List createDirectoryRequestDescriptor =
         'ChZDcmVhdGVEaXJlY3RvcnlSZXF1ZXN0EhIKBHBhdGgYASABKAlSBHBhdGgSGAoHcGFyZW50cx'
         'gCIAEoCFIHcGFyZW50cw==');
 
-@$core.Deprecated('Use moveRequestDescriptor instead')
-const MoveRequest$json = {
-  '1': 'MoveRequest',
+@$core.Deprecated('Use copyRequestDescriptor instead')
+const CopyRequest$json = {
+  '1': 'CopyRequest',
   '2': [
     {'1': 'source', '3': 1, '4': 1, '5': 9, '10': 'source'},
     {'1': 'destination', '3': 2, '4': 1, '5': 9, '10': 'destination'},
   ],
 };
 
+/// Descriptor for `CopyRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List copyRequestDescriptor = $convert.base64Decode(
+    'CgtDb3B5UmVxdWVzdBIWCgZzb3VyY2UYASABKAlSBnNvdXJjZRIgCgtkZXN0aW5hdGlvbhgCIA'
+    'EoCVILZGVzdGluYXRpb24=');
+
+@$core.Deprecated('Use moveRequestDescriptor instead')
+const MoveRequest$json = {
+  '1': 'MoveRequest',
+  '2': [
+    {'1': 'source', '3': 1, '4': 1, '5': 9, '10': 'source'},
+    {'1': 'destination', '3': 2, '4': 1, '5': 9, '10': 'destination'},
+    {'1': 'no_replace', '3': 3, '4': 1, '5': 8, '10': 'noReplace'},
+  ],
+};
+
 /// Descriptor for `MoveRequest`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List moveRequestDescriptor = $convert.base64Decode(
     'CgtNb3ZlUmVxdWVzdBIWCgZzb3VyY2UYASABKAlSBnNvdXJjZRIgCgtkZXN0aW5hdGlvbhgCIA'
-    'EoCVILZGVzdGluYXRpb24=');
+    'EoCVILZGVzdGluYXRpb24SHQoKbm9fcmVwbGFjZRgDIAEoCFIJbm9SZXBsYWNl');
 
 @$core.Deprecated('Use removeRequestDescriptor instead')
 const RemoveRequest$json = {

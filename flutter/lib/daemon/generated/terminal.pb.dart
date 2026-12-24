@@ -65,10 +65,22 @@ class DaemonStatus extends $pb.GeneratedMessage {
   factory DaemonStatus({
     $core.String? profiles,
     $core.String? version,
+    $core.String? executable,
+    $core.String? hostname,
+    $core.String? operatingSystem,
+    $core.String? architecture,
+    $core.String? kernelVersion,
+    $core.String? workingDirectory,
   }) {
     final result = DaemonStatus._();
     if (profiles != null) result.profiles = profiles;
     if (version != null) result.version = version;
+    if (executable != null) result.executable = executable;
+    if (hostname != null) result.hostname = hostname;
+    if (operatingSystem != null) result.operatingSystem = operatingSystem;
+    if (architecture != null) result.architecture = architecture;
+    if (kernelVersion != null) result.kernelVersion = kernelVersion;
+    if (workingDirectory != null) result.workingDirectory = workingDirectory;
     return result;
   }
 
@@ -88,6 +100,12 @@ class DaemonStatus extends $pb.GeneratedMessage {
       createEmptyInstance: DaemonStatus.$_createMessage)
     ..aOS(1, _omitFieldNames ? '' : 'profiles')
     ..aOS(2, _omitFieldNames ? '' : 'version')
+    ..aOS(3, _omitFieldNames ? '' : 'executable')
+    ..aOS(4, _omitFieldNames ? '' : 'hostname')
+    ..aOS(5, _omitFieldNames ? '' : 'operatingSystem')
+    ..aOS(6, _omitFieldNames ? '' : 'architecture')
+    ..aOS(7, _omitFieldNames ? '' : 'kernelVersion')
+    ..aOS(8, _omitFieldNames ? '' : 'workingDirectory')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -129,6 +147,60 @@ class DaemonStatus extends $pb.GeneratedMessage {
   $core.bool hasVersion() => $_has(1);
   @$pb.TagNumber(2)
   void clearVersion() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get executable => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set executable($core.String value) => $_setString(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasExecutable() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearExecutable() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.String get hostname => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set hostname($core.String value) => $_setString(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasHostname() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearHostname() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.String get operatingSystem => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set operatingSystem($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasOperatingSystem() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearOperatingSystem() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.String get architecture => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set architecture($core.String value) => $_setString(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasArchitecture() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearArchitecture() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.String get kernelVersion => $_getSZ(6);
+  @$pb.TagNumber(7)
+  set kernelVersion($core.String value) => $_setString(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasKernelVersion() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearKernelVersion() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $core.String get workingDirectory => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set workingDirectory($core.String value) => $_setString(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasWorkingDirectory() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearWorkingDirectory() => $_clearField(8);
 }
 
 class SessionRef extends $pb.GeneratedMessage {

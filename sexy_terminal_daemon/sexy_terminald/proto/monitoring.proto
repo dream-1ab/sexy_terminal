@@ -19,6 +19,21 @@ message SystemSnapshot {
   // Absent when GPU telemetry is unavailable.
   GpuMetrics gpus = 6;
   bool processes_truncated = 7;
+  GpuDiagnostic gpu_diagnostic = 8;
+}
+
+message GpuDiagnostic {
+  enum Reason {
+    UNKNOWN = 0;
+    UNSUPPORTED_PLATFORM = 1;
+    TOOL_NOT_FOUND = 2;
+    TOOL_FAILED = 3;
+    TOOL_TIMED_OUT = 4;
+    NO_DEVICES = 5;
+    INVALID_OUTPUT = 6;
+  }
+  Reason reason = 1;
+  string detail = 2;
 }
 
 message CpuMetrics {
@@ -53,6 +68,8 @@ message GpuDevice {
   optional uint64 memory_used_bytes = 5;
   optional float temperature_celsius = 6;
   optional float power_watts = 7;
+  // Driver-reported fan speed as a percentage of the maximum.
+  optional float fan_speed_percent = 8;
 }
 
 message HardwareInfoRequest {}

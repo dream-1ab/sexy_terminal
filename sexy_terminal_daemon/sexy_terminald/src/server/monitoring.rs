@@ -35,6 +35,7 @@ async fn sample(sender: watch::Sender<Latest>, mut stop: watch::Receiver<bool>) 
     let mut ticks = tokio::time::interval(SAMPLE_INTERVAL);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut warmed_up = false;
+    let mut last_gpu_diagnostic = None;
     loop {
         tokio::select! {
             biased;
@@ -54,7 +55,18 @@ async fn sample(sender: watch::Sender<Latest>, mut stop: watch::Receiver<bool>) 
         system = refreshed;
         warmed_up = true;
         if let Some(mut value) = value {
-            value.gpus = gpu::metrics().await;
+            match gpu::metrics().await {
+                Ok(metrics) => value.gpus = Some(metrics),
+                Err(diagnostic) => value.gpu_diagnostic = Some(diagnostic),
+            }
+            if value.gpu_diagnostic != last_gpu_diagnostic {
+                if let Some(diagnostic) = &value.gpu_diagnostic {
+                    eprintln!("GPU monitoring: {}", diagnostic.detail);
+                } else {
+                    eprintln!("GPU monitoring recovered");
+                }
+                last_gpu_diagnostic = value.gpu_diagnostic.clone();
+            }
             sender.send_replace(Some(Arc::new(value)));
         }
     }
@@ -110,6 +122,7 @@ fn snapshot(system: &System) -> rpc::SystemSnapshot {
         process_count: process_count as u64,
         processes_truncated: process_count > PROCESS_LIMIT,
         gpus: None,
+        gpu_diagnostic: None,
     }
 }
 
@@ -154,6 +167,7 @@ fn for_client(value: &rpc::SystemSnapshot, include_processes: bool) -> rpc::Syst
         process_count: value.process_count,
         processes_truncated: include_processes && value.processes_truncated,
         gpus: value.gpus.clone(),
+        gpu_diagnostic: value.gpu_diagnostic.clone(),
     }
 }
 

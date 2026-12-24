@@ -432,14 +432,86 @@ class CreateDirectoryRequest extends $pb.GeneratedMessage {
   void clearParents() => $_clearField(2);
 }
 
+class CopyRequest extends $pb.GeneratedMessage {
+  factory CopyRequest({
+    $core.String? source,
+    $core.String? destination,
+  }) {
+    final result = CopyRequest._();
+    if (source != null) result.source = source;
+    if (destination != null) result.destination = destination;
+    return result;
+  }
+
+  CopyRequest._();
+
+  factory CopyRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      CopyRequest()..mergeFromBuffer(data, registry);
+  factory CopyRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      CopyRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'CopyRequest',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'sexyterminal.filesystem.v1'),
+      createEmptyInstance: CopyRequest.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'source')
+    ..aOS(2, _omitFieldNames ? '' : 'destination')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  CopyRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  CopyRequest copyWith(void Function(CopyRequest) updates) =>
+      super.copyWith((message) => updates(message as CopyRequest))
+          as CopyRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use CopyRequest() / CopyRequest.new instead')
+  static CopyRequest create() => CopyRequest._();
+  static $pb.GeneratedMessage $_createMessage() => CopyRequest._();
+  @$core.override
+  CopyRequest createEmptyInstance() => CopyRequest._();
+  @$core.pragma('dart2js:noInline')
+  static CopyRequest getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<CopyRequest>(
+          CopyRequest.$_createMessage);
+  static CopyRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get source => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set source($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasSource() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSource() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get destination => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set destination($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasDestination() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearDestination() => $_clearField(2);
+}
+
 class MoveRequest extends $pb.GeneratedMessage {
   factory MoveRequest({
     $core.String? source,
     $core.String? destination,
+    $core.bool? noReplace,
   }) {
     final result = MoveRequest._();
     if (source != null) result.source = source;
     if (destination != null) result.destination = destination;
+    if (noReplace != null) result.noReplace = noReplace;
     return result;
   }
 
@@ -459,6 +531,7 @@ class MoveRequest extends $pb.GeneratedMessage {
       createEmptyInstance: MoveRequest.$_createMessage)
     ..aOS(1, _omitFieldNames ? '' : 'source')
     ..aOS(2, _omitFieldNames ? '' : 'destination')
+    ..aOB(3, _omitFieldNames ? '' : 'noReplace')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -500,6 +573,15 @@ class MoveRequest extends $pb.GeneratedMessage {
   $core.bool hasDestination() => $_has(1);
   @$pb.TagNumber(2)
   void clearDestination() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get noReplace => $_getBF(2);
+  @$pb.TagNumber(3)
+  set noReplace($core.bool value) => $_setBool(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasNoReplace() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearNoReplace() => $_clearField(3);
 }
 
 class RemoveRequest extends $pb.GeneratedMessage {

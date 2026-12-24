@@ -15,10 +15,19 @@ pub struct TerminalConnection<STATE> {
     internal_state: STATE,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct TerminalSize {
     ncols: u16,
     nrows: u16,
+}
+
+impl Default for TerminalSize {
+    fn default() -> Self {
+        Self {
+            ncols: 80,
+            nrows: 24,
+        }
+    }
 }
 use super::screen_updates::{ScreenSnapshot, ScreenState, ScreenUpdate, TerminalReplies};
 
@@ -35,7 +44,7 @@ pub struct TerminalHandle {
 }
 
 pub struct NotStarted {
-    size: TerminalSize,
+    size: Arc<Mutex<TerminalSize>>,
 }
 pub struct Running {
     writer_tx: mpsc::Sender<TerminalCommand>,
@@ -43,6 +52,7 @@ pub struct Running {
     screen_rx: Arc<broadcast::Receiver<ScreenUpdate>>,
     control_tx: mpsc::Sender<ControlCommand>,
     writer_stop: watch::Sender<()>,
+    reader_stop: watch::Sender<()>,
     exit_rx: oneshot::Receiver<io::Result<portable_pty::ExitStatus>>,
     reader_thread: JoinHandle<()>,
     writer_thread: JoinHandle<()>,
@@ -58,23 +68,34 @@ enum ControlCommand {
     Kill,
 }
 pub struct Killed;
-const BUFFER_SIZE: usize = 1024 * 8;
+const PTY_READ_BUFFER_SIZE: usize = 32 * 1024;
+const INPUT_QUEUE_CAPACITY: usize = 8 * 1024;
 impl TerminalConnection<NotStarted> {
+    #[cfg(test)]
     pub fn new(id: String, name: String, ncols: u16, nrows: u16) -> Self {
+        Self::with_size(
+            id,
+            name,
+            Arc::new(Mutex::new(TerminalSize { ncols, nrows })),
+        )
+    }
+
+    pub fn with_size(id: String, name: String, size: Arc<Mutex<TerminalSize>>) -> Self {
         Self {
-            internal_state: NotStarted {
-                size: TerminalSize { ncols, nrows },
-            },
+            internal_state: NotStarted { size },
             name,
             id,
         }
     }
+
+    #[cfg(test)]
     pub fn start(self, command: Command) -> TerminalConnection<Running> {
         self.try_start(command).expect("Cannot start terminal")
     }
 
     pub fn try_start(self, command: Command) -> io::Result<TerminalConnection<Running>> {
-        let terminal_size = self.internal_state.size.clone();
+        let size = self.internal_state.size;
+        let terminal_size = *size.lock().unwrap();
         let rows = NonZeroU16::new(terminal_size.nrows).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -104,11 +125,22 @@ impl TerminalConnection<NotStarted> {
                 pixel_height: 0,
             })
             .map_err(io::Error::other)?;
-        let (writer_tx, writer_rx) = mpsc::channel::<TerminalCommand>(BUFFER_SIZE);
+        let (writer_tx, writer_rx) = mpsc::channel::<TerminalCommand>(INPUT_QUEUE_CAPACITY);
         let (control_tx, mut control_rx) = mpsc::channel::<ControlCommand>(16);
         let master = pair.master;
         let writer = master.take_writer().map_err(io::Error::other)?;
         let reader = master.try_clone_reader().map_err(io::Error::other)?;
+        #[cfg(unix)]
+        let reader_poll_fd = {
+            use std::os::fd::BorrowedFd;
+            let fd = master
+                .as_raw_fd()
+                .ok_or_else(|| io::Error::other("PTY master has no file descriptor"))?;
+            // The master is still owned here. Give the reader its own polling descriptor.
+            unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?
+        };
+        let (writer_stop, writer_stop_rx) = watch::channel(());
+        let (reader_stop, reader_stop_rx) = watch::channel(());
         let (exit_tx, exit_rx) = oneshot::channel();
         let child = pair
             .slave
@@ -135,8 +167,30 @@ impl TerminalConnection<NotStarted> {
             let replies = writer_tx.clone();
             move || {
                 let mut reader = reader;
-                let mut buffer = [0u8; BUFFER_SIZE];
-                loop {
+                let mut buffer = [0u8; PTY_READ_BUFFER_SIZE];
+                while !reader_stop_rx.has_changed().unwrap_or(true) {
+                    #[cfg(unix)]
+                    {
+                        use std::os::fd::AsRawFd;
+                        let mut fd = libc::pollfd {
+                            fd: reader_poll_fd.as_raw_fd(),
+                            events: libc::POLLIN,
+                            revents: 0,
+                        };
+                        // Wake periodically even if a descendant keeps the slave open.
+                        let ready = unsafe { libc::poll(&mut fd, 1, 50) };
+                        if ready == 0 {
+                            continue;
+                        }
+                        if ready < 0 {
+                            let error = io::Error::last_os_error();
+                            if error.kind() == io::ErrorKind::Interrupted {
+                                continue;
+                            }
+                            eprintln!("PTY poll for '{terminal_name}' failed: {error}");
+                            break;
+                        }
+                    }
                     let size = match reader.read(&mut buffer) {
                         Ok(0) => break,
                         Ok(size) => size,
@@ -163,7 +217,6 @@ impl TerminalConnection<NotStarted> {
             }
         });
 
-        let (writer_stop, writer_stop_rx) = watch::channel(());
         let input_parser = Arc::clone(&parser);
         let writer_thread = std::thread::spawn(move || {
             let mut writer = writer;
@@ -217,6 +270,10 @@ impl TerminalConnection<NotStarted> {
                             })
                             .map_err(io::Error::other);
                         if result.is_ok() {
+                            *size.lock().unwrap() = TerminalSize {
+                                ncols: cols.get(),
+                                nrows: rows.get(),
+                            };
                             parser.parser.set_size(rows, cols);
                             if let Some(update) = parser.update() {
                                 let _ = screen_tx.send(update);
@@ -257,6 +314,7 @@ impl TerminalConnection<NotStarted> {
                 control_tx,
                 exit_rx,
                 writer_stop,
+                reader_stop,
             },
         })
     }
@@ -274,6 +332,7 @@ impl TerminalConnection<Running> {
             control_tx,
             exit_rx: _,
             writer_stop,
+            reader_stop,
             screen_rx,
             screen: _,
             writer_tx,
@@ -288,6 +347,7 @@ impl TerminalConnection<Running> {
         let _ = control_tx.send(ControlCommand::Kill).await;
         tokio::task::spawn_blocking(move || {
             daemon_thread.join().unwrap();
+            reader_stop.send_replace(());
             reader_thread.join().unwrap();
             writer_thread.join().unwrap();
         })
@@ -395,6 +455,18 @@ pub fn get_default_shell() -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn shutdown_does_not_wait_for_a_descendant_holding_the_pty() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "trap '' HUP; sleep 3 & wait"]);
+        let connection =
+            TerminalConnection::new("test".into(), "held-pty".into(), 80, 24).start(command);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::timeout(Duration::from_secs(2), connection.kill())
+            .await
+            .expect("PTY workers should stop even while the slave is open");
+    }
 
     #[tokio::test]
     async fn answers_primary_device_attributes_without_an_attachment() {

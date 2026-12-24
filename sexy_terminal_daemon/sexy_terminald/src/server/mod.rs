@@ -6,7 +6,11 @@ mod terminal_input;
 mod terminal_session;
 mod workspace_profile;
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, Mutex as StdMutex},
+};
 
 use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
@@ -20,7 +24,7 @@ use crate::rpc::{
 
 use self::{
     screen_updates::{ScreenSnapshot, ScreenUpdate},
-    terminal_connection::TerminalHandle,
+    terminal_connection::{TerminalHandle, TerminalSize},
     terminal_input::{Direction, Key, Modifiers, TerminalCommand},
     terminal_session::TerminalSession,
     workspace_profile::{Metadata, RestartPolicy, SessionProfile, WorkspaceProfile},
@@ -32,9 +36,30 @@ struct Registry {
     workspaces: BTreeMap<String, Metadata>,
 }
 
+const BUFFER_CHUNK_ROWS: usize = 256;
+
 struct Entry {
     profile: SessionProfile,
     session: Option<TerminalSession>,
+    size: Arc<StdMutex<TerminalSize>>,
+}
+
+impl Entry {
+    fn new(profile: SessionProfile) -> Self {
+        Self {
+            profile,
+            session: None,
+            size: Arc::default(),
+        }
+    }
+
+    fn start(&mut self, changes: &watch::Sender<rpc::ChangeNotice>) {
+        self.session = Some(TerminalSession::start(
+            self.profile.clone(),
+            changes.clone(),
+            Arc::clone(&self.size),
+        ));
+    }
 }
 
 struct Daemon {
@@ -84,7 +109,8 @@ pub async fn serve(profiles: Option<PathBuf>) -> crate::Result<()> {
         stop: stop.clone(),
         profile_path,
     };
-    let service = TerminalDaemonServer::new(daemon);
+    let service = TerminalDaemonServer::new(daemon)
+        .send_compressed(tonic::codec::CompressionEncoding::Gzip);
     eprintln!(
         "Serving terminal, filesystem, and monitoring RPCs on {}",
         crate::ADDRESS
@@ -132,13 +158,12 @@ fn registry(
         .into_iter()
         .flat_map(|workspace| {
             workspace.sessions.into_iter().map(move |profile| {
-                let session = profile
-                    .auto_start
-                    .then(|| TerminalSession::start(profile.clone(), changes.clone()));
-                (
-                    (workspace.name.clone(), profile.name.clone()),
-                    Entry { profile, session },
-                )
+                let key = (workspace.name.clone(), profile.name.clone());
+                let mut entry = Entry::new(profile);
+                if entry.profile.auto_start {
+                    entry.start(changes);
+                }
+                (key, entry)
             })
         })
         .collect();
@@ -259,10 +284,7 @@ impl Daemon {
                 .map_err(|error| Status::internal(error.to_string()))?;
         }
         if restart {
-            entry.session = Some(TerminalSession::start(
-                entry.profile.clone(),
-                self.changes.clone(),
-            ));
+            entry.start(&self.changes);
         }
         notify_change(&self.changes, Some(&key.0), Some(&key.1));
         eprintln!(
@@ -413,9 +435,27 @@ impl TerminalDaemon for Daemon {
     type AttachStream = ReceiverStream<Result<rpc::ScreenUpdate, Status>>;
 
     async fn status(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::DaemonStatus>, Status> {
+        use sysinfo::System;
+
         Ok(Response::new(rpc::DaemonStatus {
-            profiles: Some(self.profile_path.to_string_lossy().into_owned()),
+            profiles: Some(
+                std::path::absolute(&self.profile_path)
+                    .unwrap_or_else(|_| self.profile_path.clone())
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             version: crate::VERSION.into(),
+            executable: std::env::current_exe()
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned()),
+            hostname: System::host_name(),
+            operating_system: System::long_os_version()
+                .or_else(|| Some(std::env::consts::OS.into())),
+            architecture: Some(System::cpu_arch()),
+            kernel_version: System::kernel_version(),
+            working_directory: std::env::current_dir()
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned()),
         }))
     }
 
@@ -573,13 +613,8 @@ impl TerminalDaemon for Daemon {
             metadata: Metadata::new(),
         };
         self.persist_change(&sessions, &key, Some(&profile))?;
-        let entry = Entry {
-            session: Some(TerminalSession::start(
-                profile.clone(),
-                self.changes.clone(),
-            )),
-            profile,
-        };
+        let mut entry = Entry::new(profile);
+        entry.start(&self.changes);
         let result = info(&key, &entry);
         eprintln!("Created session {:?}/{:?}", key.0, key.1);
         sessions.workspaces.entry(key.0.clone()).or_default();
@@ -832,10 +867,7 @@ impl TerminalDaemon for Daemon {
                 .as_ref()
                 .is_none_or(TerminalSession::is_finished)
             {
-                entry.session = Some(TerminalSession::start(
-                    entry.profile.clone(),
-                    self.changes.clone(),
-                ));
+                entry.start(&self.changes);
             }
             entry.session.as_ref().unwrap().active.clone()
         };
@@ -887,7 +919,7 @@ async fn attachment(
                     let update = match result {
                         Ok(ScreenUpdate::Patch(patch)) if patch.base_revision == revision => {
                             if full_buffers {
-                                for rows in patch.history_rows.chunks(16) {
+                                for rows in patch.history_rows.chunks(BUFFER_CHUNK_ROWS) {
                                     let rows = rows.iter().map(|cells| rpc::Row {
                                         index: 0, cells: cells.iter().map(|value| value.as_ref().map_or_else(rpc::Cell::default, cell)).collect(),
                                     }).collect();
@@ -1051,7 +1083,7 @@ async fn send_snapshot(
                     index: index as u32,
                     cells,
                 });
-                if chunk.len() == 16
+                if chunk.len() == BUFFER_CHUNK_ROWS
                     && !send_buffer_chunk(
                         tx,
                         generation,
@@ -1385,6 +1417,8 @@ mod tests {
         })
         .await;
         active.expect("Both tabs should be running concurrently");
+        let dev_handle = runs[0].borrow().as_ref().unwrap().1.clone();
+        dev_handle.resize(132, 43).await.unwrap();
         let dev = rpc::SessionRef {
             workspace: "dev".into(),
             name: "Shell".into(),
@@ -1419,6 +1453,15 @@ mod tests {
             .unwrap()
             .is_ok()
         );
+        let (rows, cols) = restarted
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .1
+            .snapshot()
+            .screen
+            .size();
+        assert_eq!((cols.get(), rows.get()), (132, 43));
 
         let ops = rpc::SessionRef {
             workspace: "ops".into(),

@@ -14,6 +14,7 @@ pub(crate) mod rpc {
 
 use rpc::file_system_server::{FileSystem, FileSystemServer};
 
+mod copy;
 mod transfer;
 
 pub(crate) struct Filesystem {
@@ -187,14 +188,37 @@ impl FileSystem for Filesystem {
         Ok(Response::new(rpc::MutationResponse {}))
     }
 
+    async fn copy(
+        &self,
+        request: Request<rpc::CopyRequest>,
+    ) -> Result<Response<rpc::MutationResponse>, Status> {
+        let request = request.into_inner();
+        let source = target(&request.source)?.to_path_buf();
+        let destination = target(&request.destination)?.to_path_buf();
+        tokio::task::spawn_blocking(move || copy::copy(&source, &destination))
+            .await
+            .map_err(|error| Status::internal(error.to_string()))?
+            .map_err(status)?;
+        Ok(Response::new(rpc::MutationResponse {}))
+    }
+
     async fn r#move(
         &self,
         request: Request<rpc::MoveRequest>,
     ) -> Result<Response<rpc::MutationResponse>, Status> {
         let request = request.into_inner();
-        fs::rename(target(&request.source)?, target(&request.destination)?)
-            .await
-            .map_err(status)?;
+        let source = target(&request.source)?;
+        let destination = target(&request.destination)?;
+        if request.no_replace {
+            let source = source.to_path_buf();
+            let destination = destination.to_path_buf();
+            tokio::task::spawn_blocking(move || copy::move_exclusive(&source, &destination))
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?
+                .map_err(status)?;
+        } else {
+            fs::rename(source, destination).await.map_err(status)?;
+        }
         Ok(Response::new(rpc::MutationResponse {}))
     }
 
@@ -412,6 +436,7 @@ mod tests {
             .r#move(rpc::MoveRequest {
                 source: path,
                 destination: destination.clone(),
+                no_replace: true,
             })
             .await
             .unwrap();

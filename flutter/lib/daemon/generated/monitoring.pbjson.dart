@@ -85,6 +85,14 @@ const SystemSnapshot$json = {
       '5': 8,
       '10': 'processesTruncated'
     },
+    {
+      '1': 'gpu_diagnostic',
+      '3': 8,
+      '4': 1,
+      '5': 11,
+      '6': '.sexyterminal.monitoring.v1.GpuDiagnostic',
+      '10': 'gpuDiagnostic'
+    },
   ],
 };
 
@@ -97,7 +105,47 @@ final $typed_data.Uint8List systemSnapshotDescriptor = $convert.base64Decode(
     'b25pdG9yaW5nLnYxLlByb2Nlc3NNZXRyaWNzUglwcm9jZXNzZXMSIwoNcHJvY2Vzc19jb3VudB'
     'gFIAEoBFIMcHJvY2Vzc0NvdW50EjoKBGdwdXMYBiABKAsyJi5zZXh5dGVybWluYWwubW9uaXRv'
     'cmluZy52MS5HcHVNZXRyaWNzUgRncHVzEi8KE3Byb2Nlc3Nlc190cnVuY2F0ZWQYByABKAhSEn'
-    'Byb2Nlc3Nlc1RydW5jYXRlZA==');
+    'Byb2Nlc3Nlc1RydW5jYXRlZBJQCg5ncHVfZGlhZ25vc3RpYxgIIAEoCzIpLnNleHl0ZXJtaW5h'
+    'bC5tb25pdG9yaW5nLnYxLkdwdURpYWdub3N0aWNSDWdwdURpYWdub3N0aWM=');
+
+@$core.Deprecated('Use gpuDiagnosticDescriptor instead')
+const GpuDiagnostic$json = {
+  '1': 'GpuDiagnostic',
+  '2': [
+    {
+      '1': 'reason',
+      '3': 1,
+      '4': 1,
+      '5': 14,
+      '6': '.sexyterminal.monitoring.v1.GpuDiagnostic.Reason',
+      '10': 'reason'
+    },
+    {'1': 'detail', '3': 2, '4': 1, '5': 9, '10': 'detail'},
+  ],
+  '4': [GpuDiagnostic_Reason$json],
+};
+
+@$core.Deprecated('Use gpuDiagnosticDescriptor instead')
+const GpuDiagnostic_Reason$json = {
+  '1': 'Reason',
+  '2': [
+    {'1': 'UNKNOWN', '2': 0},
+    {'1': 'UNSUPPORTED_PLATFORM', '2': 1},
+    {'1': 'TOOL_NOT_FOUND', '2': 2},
+    {'1': 'TOOL_FAILED', '2': 3},
+    {'1': 'TOOL_TIMED_OUT', '2': 4},
+    {'1': 'NO_DEVICES', '2': 5},
+    {'1': 'INVALID_OUTPUT', '2': 6},
+  ],
+};
+
+/// Descriptor for `GpuDiagnostic`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List gpuDiagnosticDescriptor = $convert.base64Decode(
+    'Cg1HcHVEaWFnbm9zdGljEkgKBnJlYXNvbhgBIAEoDjIwLnNleHl0ZXJtaW5hbC5tb25pdG9yaW'
+    '5nLnYxLkdwdURpYWdub3N0aWMuUmVhc29uUgZyZWFzb24SFgoGZGV0YWlsGAIgASgJUgZkZXRh'
+    'aWwijAEKBlJlYXNvbhILCgdVTktOT1dOEAASGAoUVU5TVVBQT1JURURfUExBVEZPUk0QARISCg'
+    '5UT09MX05PVF9GT1VORBACEg8KC1RPT0xfRkFJTEVEEAMSEgoOVE9PTF9USU1FRF9PVVQQBBIO'
+    'CgpOT19ERVZJQ0VTEAUSEgoOSU5WQUxJRF9PVVRQVVQQBg==');
 
 @$core.Deprecated('Use cpuMetricsDescriptor instead')
 const CpuMetrics$json = {
@@ -253,6 +301,15 @@ const GpuDevice$json = {
       '10': 'powerWatts',
       '17': true
     },
+    {
+      '1': 'fan_speed_percent',
+      '3': 8,
+      '4': 1,
+      '5': 2,
+      '9': 5,
+      '10': 'fanSpeedPercent',
+      '17': true
+    },
   ],
   '8': [
     {'1': '_utilization_percent'},
@@ -260,6 +317,7 @@ const GpuDevice$json = {
     {'1': '_memory_used_bytes'},
     {'1': '_temperature_celsius'},
     {'1': '_power_watts'},
+    {'1': '_fan_speed_percent'},
   ],
 };
 
@@ -270,9 +328,10 @@ final $typed_data.Uint8List gpuDeviceDescriptor = $convert.base64Decode(
     'X3RvdGFsX2J5dGVzGAQgASgESAFSEG1lbW9yeVRvdGFsQnl0ZXOIAQESLwoRbWVtb3J5X3VzZW'
     'RfYnl0ZXMYBSABKARIAlIPbWVtb3J5VXNlZEJ5dGVziAEBEjQKE3RlbXBlcmF0dXJlX2NlbHNp'
     'dXMYBiABKAJIA1ISdGVtcGVyYXR1cmVDZWxzaXVziAEBEiQKC3Bvd2VyX3dhdHRzGAcgASgCSA'
-    'RSCnBvd2VyV2F0dHOIAQFCFgoUX3V0aWxpemF0aW9uX3BlcmNlbnRCFQoTX21lbW9yeV90b3Rh'
-    'bF9ieXRlc0IUChJfbWVtb3J5X3VzZWRfYnl0ZXNCFgoUX3RlbXBlcmF0dXJlX2NlbHNpdXNCDg'
-    'oMX3Bvd2VyX3dhdHRz');
+    'RSCnBvd2VyV2F0dHOIAQESLwoRZmFuX3NwZWVkX3BlcmNlbnQYCCABKAJIBVIPZmFuU3BlZWRQ'
+    'ZXJjZW50iAEBQhYKFF91dGlsaXphdGlvbl9wZXJjZW50QhUKE19tZW1vcnlfdG90YWxfYnl0ZX'
+    'NCFAoSX21lbW9yeV91c2VkX2J5dGVzQhYKFF90ZW1wZXJhdHVyZV9jZWxzaXVzQg4KDF9wb3dl'
+    'cl93YXR0c0IUChJfZmFuX3NwZWVkX3BlcmNlbnQ=');
 
 @$core.Deprecated('Use hardwareInfoRequestDescriptor instead')
 const HardwareInfoRequest$json = {

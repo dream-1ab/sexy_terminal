@@ -62,6 +62,13 @@ class FileSystemClient extends $grpc.Client {
     return $createUnaryCall(_$createDirectory, request, options: options);
   }
 
+  $grpc.ResponseFuture<$0.MutationResponse> copy(
+    $0.CopyRequest request, {
+    $grpc.CallOptions? options,
+  }) {
+    return $createUnaryCall(_$copy, request, options: options);
+  }
+
   $grpc.ResponseFuture<$0.MutationResponse> move(
     $0.MoveRequest request, {
     $grpc.CallOptions? options,
@@ -115,6 +122,10 @@ class FileSystemClient extends $grpc.Client {
           '/sexyterminal.filesystem.v1.FileSystem/CreateDirectory',
           ($0.CreateDirectoryRequest value) => value.writeToBuffer(),
           $0.MutationResponse.fromBuffer);
+  static final _$copy = $grpc.ClientMethod<$0.CopyRequest, $0.MutationResponse>(
+      '/sexyterminal.filesystem.v1.FileSystem/Copy',
+      ($0.CopyRequest value) => value.writeToBuffer(),
+      $0.MutationResponse.fromBuffer);
   static final _$move = $grpc.ClientMethod<$0.MoveRequest, $0.MutationResponse>(
       '/sexyterminal.filesystem.v1.FileSystem/Move',
       ($0.MoveRequest value) => value.writeToBuffer(),
@@ -171,6 +182,13 @@ abstract class FileSystemServiceBase extends $grpc.Service {
             ($core.List<$core.int> value) =>
                 $0.CreateDirectoryRequest.fromBuffer(value),
             ($0.MutationResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.CopyRequest, $0.MutationResponse>(
+        'Copy',
+        copy_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.CopyRequest.fromBuffer(value),
+        ($0.MutationResponse value) => value.writeToBuffer()));
     $addMethod($grpc.ServiceMethod<$0.MoveRequest, $0.MutationResponse>(
         'Move',
         move_Pre,
@@ -233,6 +251,14 @@ abstract class FileSystemServiceBase extends $grpc.Service {
 
   $async.Future<$0.MutationResponse> createDirectory(
       $grpc.ServiceCall call, $0.CreateDirectoryRequest request);
+
+  $async.Future<$0.MutationResponse> copy_Pre(
+      $grpc.ServiceCall $call, $async.Future<$0.CopyRequest> $request) async {
+    return copy($call, await $request);
+  }
+
+  $async.Future<$0.MutationResponse> copy(
+      $grpc.ServiceCall call, $0.CopyRequest request);
 
   $async.Future<$0.MutationResponse> move_Pre(
       $grpc.ServiceCall $call, $async.Future<$0.MoveRequest> $request) async {

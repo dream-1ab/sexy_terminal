@@ -12,6 +12,7 @@ import 'package:macos_ui/macos_ui.dart';
 import '../../app_state.dart';
 import '../../daemon/connection.dart';
 import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
+import '../../theme_presets.dart';
 import '../components/terminal_canvas.dart';
 import '../components/window_file_drop.dart';
 
@@ -21,11 +22,13 @@ class TerminalPane extends StatefulWidget {
     required this.connection,
     required this.session,
     this.initiallyRunning = true,
+    this.themePreset,
     this.onRunningChanged,
   });
   final DaemonConnection connection;
   final rpc.SessionRef session;
   final bool initiallyRunning;
+  final TerminalThemePreset? themePreset;
   final ValueChanged<bool>? onRunningChanged;
 
   @override
@@ -138,8 +141,10 @@ class _TerminalPaneState extends State<TerminalPane>
             setState(() {
               if (!update.hasBaseRevision()) {
                 _rows.clear();
-                if (_alternateActive != update.alternateScreen)
+                if (_alternateActive != update.alternateScreen) {
                   _momentum.stop();
+                  _wheelRemainder = 0;
+                }
                 _alternateActive = update.alternateScreen;
                 _anchor = _selectionEnd = null;
                 _history = update.retainedHistoryRows;
@@ -301,7 +306,7 @@ class _TerminalPaneState extends State<TerminalPane>
       _status == null &&
       _screen != null &&
       _screen!.mouseMode != rpc.MouseMode.MOUSE_OFF &&
-      _scrollOffset == 0;
+      (_alternateActive || _scrollOffset == 0);
 
   (int, int) _cellAt(Offset point, Size cell) {
     return (
@@ -451,16 +456,25 @@ class _TerminalPaneState extends State<TerminalPane>
     bool precise = false,
   }) {
     if (delta == 0) return;
-    if (_reportsMouse && !HardwareKeyboard.instance.isShiftPressed) {
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    if (!shift && (_reportsMouse || (_alternateActive && _status == null))) {
       _wheelRemainder += delta;
       final steps = precise ? (_wheelRemainder.abs() / cell.height).floor() : 1;
       if (steps == 0) return;
-      final button = _wheelRemainder < 0 ? 64 : 65;
+      final up = _wheelRemainder < 0;
       _wheelRemainder = precise
           ? _wheelRemainder.sign * (_wheelRemainder.abs() % cell.height)
           : 0;
       for (var step = 0; step < math.min(steps, 12); step++) {
-        _reportMouse(_cellAt(position, cell), button);
+        if (_reportsMouse) {
+          _reportMouse(_cellAt(position, cell), up ? 64 : 65);
+        } else {
+          _send(
+            rpc.AttachRequest(
+              key: rpc.Key(kind: up ? rpc.Key_Kind.UP : rpc.Key_Kind.DOWN),
+            ),
+          );
+        }
       }
     } else if (!_alternateActive && _history > 0) {
       _momentum.stop();
@@ -501,7 +515,9 @@ class _TerminalPaneState extends State<TerminalPane>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final appearance = context.watch<AppState>().globalAppearance;
+    final appearance = context.watch<AppState>().globalAppearance.copyWith(
+      theme: widget.themePreset?.theme,
+    );
     final cell = TerminalCanvas.measureCell(appearance);
     Widget content = Focus(
       focusNode: _focus,
@@ -627,7 +643,7 @@ class _TerminalPaneState extends State<TerminalPane>
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(status),
+                                SelectableText(status),
                                 if (!_attaching) ...[
                                   const SizedBox(height: 8),
                                   PushButton(

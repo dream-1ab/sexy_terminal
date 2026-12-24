@@ -22,7 +22,16 @@ service TerminalDaemon {
   rpc Attach(stream AttachRequest) returns (stream ScreenUpdate);
 }
 message Empty {}
-message DaemonStatus { optional string profiles = 1; string version = 2; }
+message DaemonStatus {
+  optional string profiles = 1;
+  string version = 2;
+  optional string executable = 3;
+  optional string hostname = 4;
+  optional string operating_system = 5;
+  optional string architecture = 6;
+  optional string kernel_version = 7;
+  optional string working_directory = 8;
+}
 message SessionRef { string workspace = 1; string name = 2; }
 message RenameSessionRequest { SessionRef session = 1; string new_name = 2; }
 // A JSON object encoded as UTF-8. Existing profiles default to {}.

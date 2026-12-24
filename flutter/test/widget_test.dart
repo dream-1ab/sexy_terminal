@@ -69,5 +69,7 @@ void main() {
     expect(find.text('Welcome'), findsOneWidget);
     expect(find.text('+ New terminal'), findsNothing);
     expect(find.text('New terminal'), findsOneWidget);
+    expect(find.text('Resource monitor'), findsOneWidget);
+    expect(find.text('File browser'), findsOneWidget);
   });
 }

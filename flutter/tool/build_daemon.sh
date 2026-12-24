@@ -10,10 +10,16 @@ cargo zigbuild --release --locked \
   --target aarch64-unknown-linux-musl \
   --target x86_64-pc-windows-gnu
 target_dir="${CARGO_TARGET_DIR:-target}"
-install -m 755 "$target_dir/x86_64-unknown-linux-musl/release/sexy_terminald" "$output/sexy_terminald-linux-x86_64"
-install -m 755 "$target_dir/aarch64-unknown-linux-musl/release/sexy_terminald" "$output/sexy_terminald-linux-aarch64"
-install -m 755 "$target_dir/x86_64-pc-windows-gnu/release/sexy_terminald.exe" "$output/sexy_terminald-windows-x86_64.exe"
+assets="$root/flutter/assets/daemon-binaries"
+mkdir -p "$assets"
+stage() {
+  install -m 755 "$1" "$output/$2"
+  install -m 755 "$output/$2" "$assets/$2"
+}
+stage "$target_dir/x86_64-unknown-linux-musl/release/sexy_terminald" sexy_terminald-linux-x86_64
+stage "$target_dir/aarch64-unknown-linux-musl/release/sexy_terminald" sexy_terminald-linux-aarch64
+stage "$target_dir/x86_64-pc-windows-gnu/release/sexy_terminald.exe" sexy_terminald-windows-x86_64.exe
 if [[ "$(uname -s)" == Darwin ]]; then
   cargo build --release --locked
-  install -m 755 "$target_dir/release/sexy_terminald" "$output/sexy_terminald-macos-$(uname -m)"
+  stage "$target_dir/release/sexy_terminald" "sexy_terminald-macos-$(uname -m)"
 fi
