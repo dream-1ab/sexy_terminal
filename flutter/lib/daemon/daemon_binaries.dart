@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// Version shared by the client and the daemon builds distributed with it.
-const daemonVersion = '0.2.11';
+const daemonVersion = '0.2.13';
 
 Future<File?> findDaemonBuild(String name) async {
   final asset = 'assets/daemon-binaries/$name';

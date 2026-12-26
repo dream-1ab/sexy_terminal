@@ -1,7 +1,6 @@
 use std::{
     io,
     num::NonZeroU16,
-    process::Command,
     sync::{Arc, Mutex},
     thread::JoinHandle,
 };
@@ -89,11 +88,11 @@ impl TerminalConnection<NotStarted> {
     }
 
     #[cfg(test)]
-    pub fn start(self, command: Command) -> TerminalConnection<Running> {
+    pub fn start(self, command: CommandBuilder) -> TerminalConnection<Running> {
         self.try_start(command).expect("Cannot start terminal")
     }
 
-    pub fn try_start(self, command: Command) -> io::Result<TerminalConnection<Running>> {
+    pub fn try_start(self, command: CommandBuilder) -> io::Result<TerminalConnection<Running>> {
         let size = self.internal_state.size;
         let terminal_size = *size.lock().unwrap();
         let rows = NonZeroU16::new(terminal_size.nrows).ok_or_else(|| {
@@ -144,19 +143,7 @@ impl TerminalConnection<NotStarted> {
         let (exit_tx, exit_rx) = oneshot::channel();
         let child = pair
             .slave
-            .spawn_command({
-                let mut builder = CommandBuilder::new(command.get_program());
-                builder.args(command.get_args());
-                for (k, v) in command.get_envs() {
-                    if let Some(v) = v {
-                        builder.env(k, v);
-                    }
-                }
-                if let Some(cwd) = command.get_current_dir() {
-                    builder.cwd(cwd);
-                }
-                builder
-            })
+            .spawn_command(command)
             .map_err(io::Error::other)?;
         drop(pair.slave);
         let terminal_name = self.name.clone();
@@ -320,7 +307,7 @@ impl TerminalConnection<NotStarted> {
     }
 
     // pub async fn start_shell(&self) -> Result<(), String> {
-    //     let command = Command::new(get_default_shell());
+    //     let command = CommandBuilder::new(get_default_shell());
     //     self.start(command).await?;
     //     Ok(())
     // }
@@ -440,8 +427,7 @@ impl TerminalHandle {
 pub fn get_default_shell() -> String {
     #[cfg(windows)]
     {
-        // Typically resolves to "C:\Windows\System32\cmd.exe" (or PowerShell if configured)
-        std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
+        "powershell.exe".to_owned()
     }
 
     #[cfg(unix)]
@@ -458,7 +444,7 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_does_not_wait_for_a_descendant_holding_the_pty() {
-        let mut command = Command::new("/bin/sh");
+        let mut command = CommandBuilder::new("/bin/sh");
         command.args(["-c", "trap '' HUP; sleep 3 & wait"]);
         let connection =
             TerminalConnection::new("test".into(), "held-pty".into(), 80, 24).start(command);
@@ -470,7 +456,7 @@ mod tests {
 
     #[tokio::test]
     async fn answers_primary_device_attributes_without_an_attachment() {
-        let mut command = Command::new("/bin/sh");
+        let mut command = CommandBuilder::new("/bin/sh");
         command.args(["-c", r#"stty raw -echo; printf '[c'; reply=$(dd bs=1 count=7 2>/dev/null); if [ "$reply" = "$(printf '[?1;0c')" ]; then printf 'received DA1'; fi"#]);
         let mut connection =
             TerminalConnection::new("test".into(), "da1".into(), 80, 24).start(command);
@@ -499,7 +485,7 @@ mod tests {
 
     #[tokio::test]
     async fn independent_subscribers_see_the_current_screen() {
-        let mut command = Command::new("/bin/sh");
+        let mut command = CommandBuilder::new("/bin/sh");
         command.args(["-c", "printf 'ready\\n'; read -r input"]);
         let connection =
             TerminalConnection::new("test".into(), "subscribe".into(), 80, 24).start(command);
@@ -519,7 +505,7 @@ mod tests {
 
     #[tokio::test]
     async fn resizes_the_running_pty() {
-        let mut command = Command::new("/bin/sh");
+        let mut command = CommandBuilder::new("/bin/sh");
         command.args(["-c", "read -r first; stty size; read -r second; stty size"]);
         let connection =
             TerminalConnection::new("test".into(), "resize".into(), 80, 24).start(command);

@@ -50,7 +50,7 @@ Future<void> showConnectionDetails(
                               (
                                 'Endpoint',
                                 profile.remote
-                                    ? 'SSH · ${profile.host} · port ${profile.port}'
+                                    ? 'SSH · ${profile.sshTarget} · port ${profile.port ?? 'from SSH config'}'
                                     : 'Localhost',
                               ),
                               ('Client expects daemon', daemonVersion),

@@ -2,9 +2,9 @@ use std::{
     collections::{BTreeMap, HashSet},
     io,
     path::PathBuf,
-    process::Command,
 };
 
+use portable_pty::CommandBuilder;
 use serde::{Deserialize, Serialize};
 
 pub type Metadata = serde_json::Map<String, serde_json::Value>;
@@ -65,16 +65,25 @@ impl RestartPolicy {
 }
 
 impl SessionProfile {
-    pub fn command(&self) -> Command {
-        let shell = self
-            .program
-            .clone()
-            .unwrap_or_else(super::terminal_connection::get_default_shell);
-        let mut command = Command::new(shell);
+    pub fn command(&self) -> CommandBuilder {
+        let mut command = if cfg!(unix) && self.program.is_none() && self.args.is_empty() {
+            // portable-pty starts the user's default Unix shell with login argv[0].
+            CommandBuilder::new_default_prog()
+        } else {
+            let program = self
+                .program
+                .clone()
+                .unwrap_or_else(super::terminal_connection::get_default_shell);
+            let mut command = CommandBuilder::new(program);
+            command.args(&self.args);
+            command
+        };
         command.env("TERM", "xterm-256color");
-        command.args(&self.args).envs(&self.environment);
+        for (key, value) in &self.environment {
+            command.env(key, value);
+        }
         if let Some(directory) = &self.working_directory {
-            command.current_dir(directory);
+            command.cwd(directory);
         }
         command
     }

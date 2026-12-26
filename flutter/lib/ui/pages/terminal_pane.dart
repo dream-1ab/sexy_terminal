@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:xterm/src/ui/custom_text_edit.dart';
 
 import '../../app_state.dart';
 import '../../daemon/connection.dart';
@@ -38,6 +39,8 @@ class TerminalPane extends StatefulWidget {
 class _TerminalPaneState extends State<TerminalPane>
     with AutomaticKeepAliveClientMixin, SingleTickerProviderStateMixin {
   final _focus = FocusNode();
+  String? _composingText;
+  final _textInput = GlobalKey<CustomTextEditState>();
   final _rows = <int, List<rpc.Cell>>{};
   final _historyRows = <List<rpc.Cell>>[];
   final _primary = <List<rpc.Cell>>[];
@@ -76,11 +79,18 @@ class _TerminalPaneState extends State<TerminalPane>
   @override
   void initState() {
     super.initState();
+    _focus.addListener(_clearCompositionOnBlur);
     if (widget.initiallyRunning) {
       _attach();
     } else {
       _stopped = true;
       _status = 'Terminal stopped';
+    }
+  }
+
+  void _clearCompositionOnBlur() {
+    if (!_focus.hasFocus && _composingText != null) {
+      setState(() => _composingText = null);
     }
   }
 
@@ -93,6 +103,7 @@ class _TerminalPaneState extends State<TerminalPane>
   }
 
   void _attach() {
+    _composingText = null;
     final attachment = ++_attachment;
     _resizeTimer?.cancel();
     _resizeTimer = null;
@@ -261,7 +272,21 @@ class _TerminalPaneState extends State<TerminalPane>
     final character = keyboard.isControlPressed
         ? key.keyLabel
         : event.character ?? '';
+    if (const bool.fromEnvironment('REMINAL_TRACE_IME') &&
+        kind == rpc.Key_Kind.CHARACTER) {
+      debugPrint(
+        'IME key ${character.runes.toList()} '
+        'alt=${keyboard.isAltPressed} ctrl=${keyboard.isControlPressed} '
+        'attached=${_textInput.currentState?.hasInputConnection}',
+      );
+    }
     if (kind == rpc.Key_Kind.CHARACTER) {
+      if (!keyboard.isControlPressed &&
+          !keyboard.isAltPressed &&
+          _textInput.currentState?.hasInputConnection == true) {
+        // The platform sends ordinary text after the input method commits it.
+        return KeyEventResult.ignored;
+      }
       if (character.isEmpty ||
           (keyboard.isControlPressed && character.runes.length != 1)) {
         return KeyEventResult.ignored;
@@ -519,9 +544,31 @@ class _TerminalPaneState extends State<TerminalPane>
       theme: widget.themePreset?.theme,
     );
     final cell = TerminalCanvas.measureCell(appearance);
-    Widget content = Focus(
+    Widget content = CustomTextEdit(
+      key: _textInput,
       focusNode: _focus,
       autofocus: true,
+      readOnly: _status != null,
+      keyboardAppearance: Brightness.dark,
+      onInsert: (text) {
+        if (_status == null && text.isNotEmpty) {
+          if (const bool.fromEnvironment('REMINAL_TRACE_IME')) {
+            debugPrint('IME send ${text.runes.toList()}');
+          }
+          _send(rpc.AttachRequest(text: text));
+        }
+      },
+      onComposing: (text) {
+        if (_composingText != text) setState(() => _composingText = text);
+      },
+      onDelete: () {},
+      onAction: (action) {
+        if (_status == null &&
+            (action == TextInputAction.newline ||
+                action == TextInputAction.done)) {
+          _send(rpc.AttachRequest(key: rpc.Key(kind: rpc.Key_Kind.ENTER)));
+        }
+      },
       onKeyEvent: _key,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -532,6 +579,21 @@ class _TerminalPaneState extends State<TerminalPane>
             padding: const EdgeInsets.all(8),
             child: LayoutBuilder(
               builder: (context, constraints) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!context.mounted || !_focus.hasFocus) return;
+                  final box = context.findRenderObject();
+                  if (box is! RenderBox || !box.hasSize) return;
+                  final cursor = _screen?.cursor;
+                  _textInput.currentState?.setEditableRect(
+                    Offset.zero & box.size,
+                    Offset(
+                          (cursor?.col ?? 0) * cell.width,
+                          (cursor?.row ?? 0) * cell.height,
+                        ) &
+                        cell,
+                    transform: box.getTransformTo(null),
+                  );
+                });
                 _viewportRows = math.max(
                   1,
                   ((constraints.maxHeight / cell.height) + _fractionalRow)
@@ -619,6 +681,38 @@ class _TerminalPaneState extends State<TerminalPane>
                         selection: () => (_anchor, _selectionEnd),
                       ),
                     ),
+                    if (_status == null && _focus.hasFocus)
+                      if (_composingText case final String composing
+                          when composing.isNotEmpty)
+                        Positioned(
+                          left: ((_screen?.cursor.col ?? 0) * cell.width).clamp(
+                            0.0,
+                            math.max(0.0, constraints.maxWidth - cell.width),
+                          ),
+                          top: ((_screen?.cursor.row ?? 0) * cell.height).clamp(
+                            0.0,
+                            math.max(0.0, constraints.maxHeight - cell.height),
+                          ),
+                          right: 0,
+                          child: IgnorePointer(
+                            child: Align(
+                              alignment: Alignment.topLeft,
+                              child: Text(
+                                composing,
+                                style: TextStyle(
+                                  color: appearance.theme.foreground,
+                                  backgroundColor: appearance.theme.background,
+                                  fontFamily: appearance.fontFamily,
+                                  fontFamilyFallback:
+                                      appearance.fontFamilyFallback,
+                                  fontSize: appearance.fontSize,
+                                  height: appearance.lineHeight,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     if (_stopped)
                       Center(
                         child: PushButton(
@@ -691,6 +785,7 @@ class _TerminalPaneState extends State<TerminalPane>
     if (_input case final input?) unawaited(input.close());
     _momentum.dispose();
     _selectionPaint.dispose();
+    _focus.removeListener(_clearCompositionOnBlur);
     _focus.dispose();
     super.dispose();
   }

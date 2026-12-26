@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ffi' show Abi;
 
 import 'package:grpc/grpc.dart';
+import 'package:flutter/foundation.dart';
 
 import '../app_log.dart';
 import 'generated/filesystem.pbgrpc.dart';
@@ -17,39 +18,49 @@ class ConnectionProfile {
     this.label,
     this.executable, {
     this.host = '',
-    this.port = 22,
+    this.username = '',
+    this.port,
     this.compressSsh = true,
     this.forwards = const [],
   });
 
-  final String label, executable, host;
-  final int port;
+  final String label, executable, host, username;
+  final int? port;
   final bool compressSsh;
   final List<SshForward> forwards;
   bool get remote => host.isNotEmpty;
-  SshSetup get _sshSetup => SshSetup(host, port, compress: compressSsh);
+  String get sshTarget => username.isEmpty ? host : '$username@$host';
+  SshSetup get _sshSetup => SshSetup(sshTarget, port, compress: compressSsh);
 
   Map<String, Object> toJson() => {
     'label': label,
     'executable': executable,
     'host': host,
-    'port': port,
+    'username': username,
+    if (port case final number?) 'port': number,
     'compressSsh': compressSsh,
     'forwards': forwards.map((rule) => rule.toJson()).toList(),
   };
 
-  factory ConnectionProfile.fromJson(Map<String, dynamic> value) =>
-      ConnectionProfile(
-        value['label'] as String,
-        value['executable'] as String,
-        host: value['host'] as String,
-        port: value['port'] as int,
-        compressSsh: value['compressSsh'] as bool? ?? true,
-        forwards: [
-          for (final rule in value['forwards'] as List? ?? [])
-            SshForward.fromJson(rule as Map<String, dynamic>),
-        ],
-      );
+  factory ConnectionProfile.fromJson(Map<String, dynamic> value) {
+    final target = value['host'] as String;
+    final savedUsername = value['username'] as String?;
+    final separator = savedUsername == null ? target.lastIndexOf('@') : -1;
+    return ConnectionProfile(
+      value['label'] as String,
+      value['executable'] as String,
+      host: target.substring(separator + 1),
+      username:
+          savedUsername ??
+          (separator < 0 ? '' : target.substring(0, separator)),
+      port: value['port'] as int?,
+      compressSsh: value['compressSsh'] as bool? ?? true,
+      forwards: [
+        for (final rule in value['forwards'] as List? ?? [])
+          SshForward.fromJson(rule as Map<String, dynamic>),
+      ],
+    );
+  }
 
   Future<String> localExecutable() async {
     if (executable != 'sexy_terminald') return executable;
@@ -98,12 +109,19 @@ class ConnectionProfile {
     );
   }
 
-  Future<void> restartDaemon(void Function(String) progress) async {
+  Future<void> restartDaemon(
+    void Function(String) progress, {
+    bool force = false,
+  }) async {
     if (remote) {
       final setup = _sshSetup;
       final prepared = await setup.prepare(executable, progress);
       progress('Restarting daemon…');
-      await setup.restartDaemon(prepared.path);
+      if (force) {
+        await setup.recoverUnresponsiveDaemon(prepared.path);
+      } else {
+        await setup.restartDaemon(prepared.path);
+      }
       return;
     }
     final path = await localExecutable();
@@ -117,14 +135,9 @@ class ConnectionProfile {
       throw StateError(message.isEmpty ? 'Daemon restart failed.' : message);
     }
   }
-
-  Future<Process> relay({String? localPath, String? remotePath}) async {
-    if (!remote)
-      return Process.start(localPath ?? await localExecutable(), ['relay']);
-    final command = 'exec ${quoteShell(remotePath ?? executable)} relay';
-    return _sshSetup.spawn('sh -c ${quoteShell(command)}');
-  }
 }
+
+enum PortForwardingStatus { disconnected, connecting, retrying, active }
 
 class DaemonConnection {
   DaemonConnection(this.profile);
@@ -135,19 +148,26 @@ class DaemonConnection {
   final _processes = <Process>{};
   bool _closed = false;
   Process? _forwarding;
+  Future<void>? _forwardingStart;
+  Timer? _forwardingRetry;
+  bool _forwardingEnabled = false;
+  final _forwardingStatus = ValueNotifier(PortForwardingStatus.disconnected);
+  ValueListenable<PortForwardingStatus> get forwardingStatus =>
+      _forwardingStatus;
   late final TerminalDaemonClient client;
   late final FileSystemClient files = FileSystemClient(_channel!);
   late final SystemMonitorClient monitor = SystemMonitorClient(_channel!);
   String? relayError;
   DaemonStatus? reportedStatus;
   String? _localPath, _remotePath;
+  late final SshSetup? _remoteSetup = profile.remote ? profile._sshSetup : null;
 
   Future<SessionList> connect({
     bool startForwards = true,
     void Function(String)? onProgress,
     Future<bool> Function(String?)? confirmUpload,
   }) async {
-    final setup = profile.remote ? profile._sshSetup : null;
+    final setup = _remoteSetup;
     var uploaded = false;
     if (setup != null) {
       final prepared = await setup.prepare(
@@ -166,54 +186,66 @@ class DaemonConnection {
     _listener = listener;
     listener.listen((socket) => unawaited(_forward(socket)));
     if (setup != null) {
-      final probeChannel = _relayChannel(listener.port);
-      DaemonStatus? running;
-      try {
-        running = await _readStatus(TerminalDaemonClient(probeChannel));
-      } on GrpcError catch (error) {
-        if (error.code != StatusCode.unavailable &&
-            error.code != StatusCode.deadlineExceeded &&
-            error.code != StatusCode.unknown) {
-          rethrow;
-        }
-      } finally {
-        await probeChannel.terminate();
-      }
-      if (running == null || uploaded) {
-        final path = _remotePath!;
-        final action = running == null ? 'start' : 'restart';
-        onProgress?.call(
-          running == null
-              ? 'Starting the remote daemon…'
-              : 'Restarting with the uploaded daemon…',
-        );
-        try {
-          if (running == null) {
-            await setup.startDaemon(path);
-          } else {
-            await setup.restartDaemon(path);
-          }
-        } catch (error) {
-          throw StateError(
-            'SSH connected to ${profile.host}, but $path could not $action the daemon: $error',
-          );
-        }
-      }
+      await _verifyRemoteDaemon(
+        setup,
+        uploaded: uploaded,
+        onProgress: onProgress,
+      );
     }
     final channel = _channel = _relayChannel(listener.port);
     client = TerminalDaemonClient(channel);
     onProgress?.call('Checking daemon readiness…');
-    try {
-      await checkCompatibility();
-    } on GrpcError catch (error) {
-      final endpoint = profile.remote
-          ? '${profile.host}:${profile.port} over SSH'
-          : 'localhost';
-      throw StateError('Daemon status RPC failed on $endpoint: $error');
-    }
+    await checkCompatibility();
     final listing = await list();
     if (startForwards) await startPortForwarding();
     return listing;
+  }
+
+  Future<void> recoverDaemon() async {
+    if (profile.remote) {
+      await _verifyRemoteDaemon(_remoteSetup!);
+    } else {
+      await _ensureLocalDaemon(_localPath!);
+    }
+  }
+
+  Future<void> _verifyRemoteDaemon(
+    SshSetup setup, {
+    bool uploaded = false,
+    void Function(String)? onProgress,
+  }) async {
+    final probe = _relayChannel(_listener!.port);
+    DaemonStatus? running;
+    try {
+      running = await _readStatus(TerminalDaemonClient(probe));
+    } on GrpcError catch (error) {
+      if (![
+        StatusCode.unavailable,
+        StatusCode.deadlineExceeded,
+        StatusCode.unknown,
+      ].contains(error.code)) {
+        rethrow;
+      }
+      final occupied = await setup.daemonPortOccupied();
+      if (occupied == true ||
+          (occupied == null && error.code == StatusCode.deadlineExceeded)) {
+        throw DaemonConnectionIssue(
+          DaemonIssue.unresponsive,
+          'SSH is reachable, but the daemon on port 9876 did not answer gRPC. $error',
+        );
+      }
+    } finally {
+      await probe.terminate();
+    }
+    if (running == null) {
+      onProgress?.call('Starting the remote daemon…');
+      await setup.startDaemon(_remotePath!);
+    } else if (uploaded) {
+      onProgress?.call('Restarting with the uploaded daemon…');
+      await setup.restartDaemon(_remotePath!);
+    } else {
+      _requireCompatible(running);
+    }
   }
 
   ClientChannel _relayChannel(int port) => ClientChannel(
@@ -221,6 +253,12 @@ class DaemonConnection {
     port: port,
     options: ChannelOptions(
       credentials: const ChannelCredentials.insecure(),
+      keepAlive: profile.remote
+          ? const ClientKeepAliveOptions(
+              pingInterval: Duration(seconds: 30),
+              timeout: Duration(seconds: 10),
+            )
+          : const ClientKeepAliveOptions(),
       codecRegistry: profile.remote
           ? CodecRegistry(codecs: const [IdentityCodec(), GzipCodec()])
           : null,
@@ -228,15 +266,44 @@ class DaemonConnection {
   );
 
   Future<void> startPortForwarding() async {
-    if (_closed ||
-        !profile.remote ||
-        profile.forwards.isEmpty ||
-        _forwarding != null) {
-      return;
+    if (_closed || !profile.remote || profile.forwards.isEmpty) return;
+    _forwardingEnabled = true;
+    _forwardingRetry?.cancel();
+    _forwardingRetry = null;
+    if (_forwardingStart case final pending?) return pending;
+    if (_forwarding != null) return;
+    if (_forwardingStatus.value != PortForwardingStatus.retrying) {
+      _forwardingStatus.value = PortForwardingStatus.connecting;
     }
+    final pending = _forwardingStart = _launchPortForwarding();
+    try {
+      await pending;
+    } catch (_) {
+      _forwardingStatus.value = PortForwardingStatus.disconnected;
+      rethrow;
+    } finally {
+      _forwardingStart = null;
+    }
+  }
+
+  void _retryPortForwarding() {
+    if (_closed || !_forwardingEnabled || _forwardingRetry != null) return;
+    _forwardingStatus.value = PortForwardingStatus.retrying;
+    _forwardingRetry = Timer(const Duration(seconds: 5), () async {
+      _forwardingRetry = null;
+      try {
+        await startPortForwarding();
+      } catch (error) {
+        appLog(AppLogTag.error, 'SSH forwards ${profile.label}: $error');
+        _retryPortForwarding();
+      }
+    });
+  }
+
+  Future<void> _launchPortForwarding() async {
     const readyLine = 'sexy_terminal_forwarding_ready';
-    final process = await profile._sshSetup.spawn(
-      "printf '%s\\n' '$readyLine'; exec cat >/dev/null",
+    final process = await _remoteSetup!.spawn(
+      _remoteSetup.forwardingCommand,
       options: [
         '-o',
         'ExitOnForwardFailure=yes',
@@ -244,11 +311,16 @@ class DaemonConnection {
         'ControlPath=none',
         '-o',
         'StdinNull=no',
+        '-o',
+        'ServerAliveInterval=15',
+        '-o',
+        'ServerAliveCountMax=3',
         for (final rule in profile.forwards) ...rule.arguments,
       ],
     );
-    if (_closed) {
+    if (_closed || !_forwardingEnabled) {
       process.kill();
+      await process.exitCode;
       return;
     }
     _forwarding = process;
@@ -279,23 +351,36 @@ class DaemonConnection {
             AppLogTag.workspace,
             'SSH forwards ${profile.label} exited ($code)',
           );
+          _retryPortForwarding();
         }
       }),
     );
     try {
       await ready.future.timeout(const Duration(seconds: 10));
+      if (identical(_forwarding, process) && _forwardingEnabled) {
+        _forwardingStatus.value = PortForwardingStatus.active;
+      }
       appLog(AppLogTag.workspace, 'SSH forwards active for ${profile.label}');
     } catch (_) {
-      await stopPortForwarding();
+      process.kill();
+      await process.exitCode;
       rethrow;
     }
   }
 
   Future<void> stopPortForwarding() async {
+    _forwardingEnabled = false;
+    _forwardingStatus.value = PortForwardingStatus.disconnected;
+    _forwardingRetry?.cancel();
+    _forwardingRetry = null;
     final process = _forwarding;
-    if (process == null) return;
-    process.kill();
-    await process.exitCode;
+    process?.kill();
+    try {
+      await _forwardingStart;
+    } catch (_) {
+      // A stopped tunnel can fail its readiness check.
+    }
+    await process?.exitCode;
   }
 
   String get restartCommand =>
@@ -318,7 +403,8 @@ class DaemonConnection {
       final version = status.version.isEmpty
           ? 'an unknown version'
           : status.version;
-      throw StateError(
+      throw DaemonConnectionIssue(
+        DaemonIssue.runningVersionMismatch,
         'The running daemon reports $version. Expected $daemonVersion. '
         'Restart it with $restartCommand, then reconnect.',
       );
@@ -381,10 +467,9 @@ class DaemonConnection {
     StreamSubscription<String>? logs;
     try {
       if (_closed) return;
-      process = await profile.relay(
-        localPath: _localPath,
-        remotePath: _remotePath,
-      );
+      process = _remoteSetup == null
+          ? await Process.start(_localPath!, ['relay'])
+          : await _remoteSetup.relay(_remotePath!);
       if (_closed) return;
       _processes.add(process);
       logs = process.stderr

@@ -9,6 +9,7 @@ import 'package:xterm/xterm.dart';
 import 'package:grpc/grpc.dart' show GrpcError, StatusCode;
 
 import 'daemon/connection.dart';
+import 'daemon/ssh_setup.dart';
 import 'daemon/generated/terminal.pbgrpc.dart';
 import 'terminal_appearance.dart';
 import 'theme_presets.dart';
@@ -22,6 +23,8 @@ class ConnectionGroup {
   String? error;
   bool loading = false;
   StreamSubscription<ChangeNotice>? updates;
+  Timer? statusRetry;
+  DaemonIssue? daemonIssue;
   int listingVersion = 0;
 
   bool get connected => connection != null && error == null && !loading;
@@ -211,14 +214,17 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _disconnect(ConnectionGroup group) async {
+    group.statusRetry?.cancel();
+    group.statusRetry = null;
     await group.updates?.cancel();
     await group.connection?.close();
   }
 
   Future<void> restartDaemon(
     ConnectionGroup group,
-    void Function(String) onProgress,
-  ) async {
+    void Function(String) onProgress, {
+    bool force = false,
+  }) async {
     if (group.loading || _closing || !connections.contains(group)) {
       throw StateError('Wait for the connection to finish updating.');
     }
@@ -227,7 +233,7 @@ class AppState extends ChangeNotifier {
     try {
       await group.updates?.cancel();
       group.updates = null;
-      await group.profile.restartDaemon(onProgress);
+      await group.profile.restartDaemon(onProgress, force: force);
     } finally {
       group.loading = false;
       await refresh(group);
@@ -236,12 +242,17 @@ class AppState extends ChangeNotifier {
 
   Future<void> refresh(ConnectionGroup group) async {
     if (group.loading || _closing || !connections.contains(group)) return;
+    group.statusRetry?.cancel();
+    group.statusRetry = null;
     group.loading = true;
+    final recovering = group.error != null || group.updates == null;
     group.error = null;
+    group.daemonIssue = null;
     notifyListeners();
     final connection = group.connection ?? DaemonConnection(group.profile);
     try {
-      if (group.connection != null && group.updates == null) {
+      if (group.connection != null && recovering) {
+        await connection.recoverDaemon();
         await connection.checkCompatibility();
       }
       var version = group.listingVersion;
@@ -260,14 +271,32 @@ class AppState extends ChangeNotifier {
       }
       if (!_closing) group.listing = listing;
     } catch (error) {
+      group.daemonIssue = error is DaemonConnectionIssue ? error.kind : null;
       group.error = [error.toString(), ?connection.relayError].join('\n');
       if (group.connection == null) await connection.close();
+      if (group.daemonIssue == DaemonIssue.sshTimeout ||
+          group.daemonIssue == DaemonIssue.unresponsive ||
+          (error is GrpcError &&
+              (error.code == StatusCode.deadlineExceeded ||
+                  error.code == StatusCode.unavailable ||
+                  error.code == StatusCode.unknown))) {
+        _retryStatus(group);
+      }
     } finally {
       group.lastDaemonStatus =
           connection.reportedStatus ?? group.lastDaemonStatus;
       group.loading = false;
       if (!_closing) notifyListeners();
     }
+  }
+
+  void _retryStatus(ConnectionGroup group) {
+    if (_closing || !connections.contains(group) || group.statusRetry != null)
+      return;
+    group.statusRetry = Timer(const Duration(seconds: 5), () {
+      group.statusRetry = null;
+      unawaited(refresh(group));
+    });
   }
 
   StreamSubscription<ChangeNotice> _watch(
@@ -298,9 +327,13 @@ class AppState extends ChangeNotifier {
               );
             } else {
               disconnected('Live status unavailable: $error');
+              _retryStatus(group);
             }
           },
-          onDone: () => disconnected('Connection closed'),
+          onDone: () {
+            disconnected('Connection closed');
+            _retryStatus(group);
+          },
           cancelOnError: true,
         );
   }
@@ -336,6 +369,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> closeConnections() async {
     _closing = true;
+    for (final group in connections) {
+      group.statusRetry?.cancel();
+    }
     await Future.wait(
       connections.map((group) async => group.updates?.cancel()),
     );

@@ -86,11 +86,22 @@ class _ConnectionListState extends State<ConnectionList> {
                         foregroundColor: MacosTheme.of(context).primaryColor,
                         onPressed: group.loading || _busy.contains(group)
                             ? null
-                            : () => state.refresh(group),
+                            : () => _connectionAction(context, state, group),
                         child: Text(
-                          group.connection == null || group.error != null
-                              ? 'Connect'
-                              : 'Refresh',
+                          switch (group.daemonIssue) {
+                            DaemonIssue.missing => 'Install daemon…',
+                            DaemonIssue.versionMismatch => 'Update daemon…',
+                            DaemonIssue.sshFailed => 'Edit connection',
+                            DaemonIssue.runningVersionMismatch =>
+                              'Restart daemon…',
+                            DaemonIssue.unresponsive
+                                when group.profile.remote =>
+                              'Recover daemon…',
+                            _ =>
+                              group.error != null || group.connection == null
+                                  ? 'Retry'
+                                  : 'Refresh',
+                          },
                           style: TextStyle(
                             fontSize: MacosTheme.of(context)
                                 .typography
@@ -137,6 +148,23 @@ class _ConnectionListState extends State<ConnectionList> {
                       style: MacosTheme.of(context).typography.caption1,
                     ),
                   if (group.error case final error?) SelectableText(error),
+                  if (group.profile.forwards.isNotEmpty)
+                    ValueListenableBuilder<PortForwardingStatus>(
+                      valueListenable:
+                          group.connection?.forwardingStatus ??
+                          const AlwaysStoppedAnimation(
+                            PortForwardingStatus.disconnected,
+                          ),
+                      builder: (context, status, _) => Text(switch (status) {
+                        PortForwardingStatus.disconnected =>
+                          'Port forwarding disconnected',
+                        PortForwardingStatus.connecting =>
+                          'Connecting port forwards…',
+                        PortForwardingStatus.retrying =>
+                          'Port forwarding dropped. Retrying…',
+                        PortForwardingStatus.active => 'Port forwarding active',
+                      }, style: MacosTheme.of(context).typography.caption1),
+                    ),
                   if (_available(group) &&
                       group.listing?.workspaces.isEmpty == true)
                     const Text('No workspaces yet.'),
@@ -378,17 +406,62 @@ class _ConnectionListState extends State<ConnectionList> {
     }
   }
 
+  Future<void> _connectionAction(
+    BuildContext context,
+    AppState state,
+    ConnectionGroup group,
+  ) async {
+    switch (group.daemonIssue) {
+      case DaemonIssue.missing:
+      case DaemonIssue.versionMismatch:
+      case DaemonIssue.sshFailed:
+        await _add(context, state, group: group);
+      case DaemonIssue.runningVersionMismatch:
+      case DaemonIssue.unresponsive when group.profile.remote:
+        final force = group.daemonIssue == DaemonIssue.unresponsive;
+        if (!await _confirmRestart(context, group, force: force) ||
+            !context.mounted)
+          return;
+        try {
+          await state.restartDaemon(group, (_) {}, force: force);
+        } catch (error) {
+          if (!context.mounted) return;
+          await showMacosAlertDialog<void>(
+            context: context,
+            builder: (context) => MacosAlertDialog(
+              appIcon: const MacosIcon(
+                CupertinoIcons.exclamationmark_triangle,
+                size: 36,
+              ),
+              title: const Text('Daemon recovery failed'),
+              message: SelectableText('$error'),
+              primaryButton: PushButton(
+                controlSize: ControlSize.large,
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Close'),
+              ),
+            ),
+          );
+        }
+      default:
+        await state.refresh(group);
+    }
+  }
+
   Future<bool> _confirmRestart(
     BuildContext context,
-    ConnectionGroup group,
-  ) async =>
+    ConnectionGroup group, {
+    bool force = false,
+  }) async =>
       await showMacosAlertDialog<bool>(
         context: context,
         builder: (context) => MacosAlertDialog(
           appIcon: const MacosIcon(CupertinoIcons.arrow_clockwise, size: 36),
           title: Text('Restart daemon on ${group.profile.label}?'),
-          message: const Text(
-            'Restarting stops all active terminal sessions on this server.',
+          message: Text(
+            force
+                ? 'Recovery terminates the verified daemon process and starts it again with the same config. Active terminal sessions can be lost.'
+                : 'Restarting stops all active terminal sessions on this server.',
           ),
           secondaryButton: PushButton(
             controlSize: ControlSize.large,
@@ -413,7 +486,8 @@ class _ConnectionListState extends State<ConnectionList> {
     final label = TextEditingController(text: existing?.label);
     final path = TextEditingController(text: existing?.executable);
     final host = TextEditingController(text: existing?.host);
-    final port = TextEditingController(text: '${existing?.port ?? 22}');
+    final username = TextEditingController(text: existing?.username);
+    final port = TextEditingController(text: existing?.port?.toString());
     final forwards = [
       for (final rule in existing?.forwards ?? <SshForward>[])
         _ForwardFields(rule),
@@ -487,12 +561,24 @@ class _ConnectionListState extends State<ConnectionList> {
                     FormTextField(
                       controller: host,
                       enabled: progress == null,
-                      placeholder: 'SSH host alias or user@host',
+                      placeholder: 'SSH host or alias',
+                    ),
+                    FormTextField(
+                      controller: username,
+                      enabled: progress == null,
+                      placeholder: 'SSH username (optional)',
                     ),
                     FormTextField(
                       controller: port,
-                      placeholder: 'SSH port',
+                      placeholder: 'SSH port (optional)',
                       enabled: progress == null,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Set up SSH public-key authentication before connecting. '
+                      'Password authentication is unsupported. If your key has '
+                      'a passphrase, load it into ssh-agent first.',
+                      style: MacosTheme.of(context).typography.caption1,
                     ),
                     Row(
                       children: [
@@ -507,98 +593,35 @@ class _ConnectionListState extends State<ConnectionList> {
                     ),
                     const SizedBox(height: 12),
                     const Text('Port forwarding'),
-                    if (forwards.isNotEmpty)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 160),
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: forwards.length,
-                          itemBuilder: (context, index) {
-                            final rule = forwards[index];
-                            return Padding(
-                              key: ObjectKey(rule),
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Column(
-                                children: [
-                                  Row(
-                                    children: [
-                                      MacosPopupButton<bool>(
-                                        value: rule.remote,
-                                        items: const [
-                                          MacosPopupMenuItem(
-                                            value: false,
-                                            child: Text('Local (-L)'),
-                                          ),
-                                          MacosPopupMenuItem(
-                                            value: true,
-                                            child: Text('Remote (-R)'),
-                                          ),
-                                        ],
-                                        onChanged: progress == null
-                                            ? (value) => setState(
-                                                () => rule.remote = value!,
-                                              )
-                                            : null,
-                                      ),
-                                      const Spacer(),
-                                      MacosIconButton(
-                                        icon: const MacosIcon(
-                                          CupertinoIcons.minus_circle,
-                                        ),
-                                        onPressed: progress == null
-                                            ? () => setState(
-                                                () => removedForwards.add(
-                                                  forwards.removeAt(index),
-                                                ),
-                                              )
-                                            : null,
-                                      ),
-                                    ],
-                                  ),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: FormTextField(
-                                          controller: rule.listen,
-                                          placeholder: 'Listen port',
-                                          enabled: progress == null,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        flex: 2,
-                                        child: FormTextField(
-                                          controller: rule.host,
-                                          placeholder: 'Destination host',
-                                          enabled: progress == null,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: FormTextField(
-                                          controller: rule.port,
-                                          placeholder: 'Destination port',
-                                          enabled: progress == null,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
+                    Text(
+                      'Local -L listens on this Mac and connects to the SSH host. Remote -R listens on the SSH host and connects back to this Mac.',
+                      style: MacosTheme.of(context).typography.caption1,
+                    ),
+                    const SizedBox(height: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: forwards.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (context, index) => _ForwardEditor(
+                          rule: forwards[index],
+                          enabled: progress == null,
+                          onDirectionChanged: (value) => setState(() {
+                            forwards[index].remote = value;
+                          }),
+                          onRemove: () => setState(
+                            () => removedForwards.add(forwards.removeAt(index)),
+                          ),
                         ),
                       ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: PushButton(
-                        controlSize: ControlSize.small,
-                        onPressed: progress == null
-                            ? () =>
-                                  setState(() => forwards.add(_ForwardFields()))
-                            : null,
-                        child: const Text('Add forward'),
-                      ),
+                    ),
+                    PushButton(
+                      controlSize: ControlSize.small,
+                      onPressed: progress == null
+                          ? () => setState(() => forwards.add(_ForwardFields()))
+                          : null,
+                      child: const Text('Add forward'),
                     ),
                   ],
                   if (progress != null) Text(progress!),
@@ -667,9 +690,16 @@ class _ConnectionListState extends State<ConnectionList> {
                                     ) ||
                                     (remote &&
                                         (host.text.trim().isEmpty ||
-                                            number == null ||
-                                            number < 1 ||
-                                            number > 65535))) {
+                                            host.text.trim().startsWith('-') ||
+                                            RegExp(r'[@\s]')
+                                                .hasMatch(host.text.trim()) ||
+                                            RegExp(
+                                              r'[@\s]',
+                                            ).hasMatch(username.text.trim()) ||
+                                            (port.text.trim().isNotEmpty &&
+                                                (number == null ||
+                                                    number < 1 ||
+                                                    number > 65535))))) {
                                   setState(
                                     () => error = 'Enter a unique label and valid SSH settings.',
                                   );
@@ -702,7 +732,8 @@ class _ConnectionListState extends State<ConnectionList> {
                                       ? 'sexy_terminald'
                                       : path.text.trim(),
                                   host: remote ? host.text.trim() : '',
-                                  port: remote ? number! : 22,
+                                  username: remote ? username.text.trim() : '',
+                                  port: remote ? number : null,
                                   compressSsh: compressSsh,
                                   forwards: rules,
                                 );
@@ -730,7 +761,7 @@ class _ConnectionListState extends State<ConnectionList> {
                                                   ),
                                                   message: Text(
                                                     installed == null
-                                                        ? 'Upload the matching Linux build to ${profile.host} and start it? If a daemon is running, it will be restarted and its active terminals will stop.'
+                                                        ? 'Upload the matching daemon build to ${profile.sshTarget} and start it? If a daemon is running, it will be restarted and its active terminals will stop.'
                                                         : 'The remote executable reports $installed. Upload a compatible build and restart the daemon? Restarting stops active terminals.',
                                                   ),
                                                   secondaryButton: PushButton(
@@ -787,27 +818,101 @@ class _ConnectionListState extends State<ConnectionList> {
       for (final rule in [...forwards, ...removedForwards]) {
         rule.dispose();
       }
-      for (final controller in [label, path, host, port]) {
+      for (final controller in [label, path, host, username, port]) {
         controller.dispose();
       }
     }
   }
 }
 
+class _ForwardEditor extends StatelessWidget {
+  const _ForwardEditor({
+    required this.rule,
+    required this.enabled,
+    required this.onDirectionChanged,
+    required this.onRemove,
+  });
+  final _ForwardFields rule;
+  final bool enabled;
+  final ValueChanged<bool> onDirectionChanged;
+  final VoidCallback onRemove;
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: MacosTheme.of(context).canvasColor,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(8),
+      child: Row(
+        children: [
+          Expanded(
+            child: FormTextField(
+              controller: rule.leftHost,
+              placeholder: rule.remote ? 'Remote host' : 'Local host',
+              enabled: enabled,
+            ),
+          ),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: 58,
+            child: FormTextField(
+              controller: rule.leftPort,
+              placeholder: 'Port',
+              enabled: enabled,
+            ),
+          ),
+          MacosPopupButton<bool>(
+            value: rule.remote,
+            items: const [
+              MacosPopupMenuItem(value: false, child: Text('Local -L →')),
+              MacosPopupMenuItem(value: true, child: Text('Remote -R ←')),
+            ],
+            onChanged: enabled
+                ? (value) => onDirectionChanged(value ?? false)
+                : null,
+          ),
+          Expanded(
+            child: FormTextField(
+              controller: rule.rightHost,
+              placeholder: rule.remote ? 'Local host' : 'Remote host',
+              enabled: enabled,
+            ),
+          ),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: 58,
+            child: FormTextField(
+              controller: rule.rightPort,
+              placeholder: 'Port',
+              enabled: enabled,
+            ),
+          ),
+          MacosIconButton(
+            icon: const MacosIcon(CupertinoIcons.xmark_circle, size: 16),
+            onPressed: enabled ? onRemove : null,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _ForwardFields {
   _ForwardFields([SshForward? rule])
     : remote = rule?.remote ?? false,
-      listen = TextEditingController(text: rule?.listenPort.toString()),
-      host = TextEditingController(text: rule?.host ?? '127.0.0.1'),
-      port = TextEditingController(text: rule?.port.toString());
+      leftHost = TextEditingController(text: '127.0.0.1'),
+      leftPort = TextEditingController(text: rule?.listenPort.toString()),
+      rightHost = TextEditingController(text: rule?.host ?? '127.0.0.1'),
+      rightPort = TextEditingController(text: rule?.port.toString());
 
   bool remote;
-  final TextEditingController listen, host, port;
+  final TextEditingController leftHost, leftPort, rightHost, rightPort;
 
   SshForward toRule() {
-    final listenPort = int.tryParse(listen.text.trim());
-    final destinationPort = int.tryParse(port.text.trim());
-    var destination = host.text.trim();
+    final listenPort = int.tryParse(leftPort.text.trim());
+    final destinationPort = int.tryParse(rightPort.text.trim());
+    var destination = rightHost.text.trim();
     if (destination.startsWith('[') && destination.endsWith(']')) {
       destination = destination.substring(1, destination.length - 1);
     }
@@ -826,9 +931,10 @@ class _ForwardFields {
   }
 
   void dispose() {
-    listen.dispose();
-    host.dispose();
-    port.dispose();
+    leftHost.dispose();
+    leftPort.dispose();
+    rightHost.dispose();
+    rightPort.dispose();
   }
 }
 

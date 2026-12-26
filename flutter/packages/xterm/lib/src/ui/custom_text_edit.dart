@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -53,6 +55,8 @@ class CustomTextEdit extends StatefulWidget {
 
 class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   TextInputConnection? _connection;
+  Timer? _pendingUnmark;
+  static final _joinControls = RegExp(r'[\u200C\u200D]');
 
   @override
   void initState() {
@@ -116,17 +120,18 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _connection?.setEditingState(value);
   }
 
-  void setEditableRect(Rect rect, Rect caretRect) {
+  void setEditableRect(Rect rect, Rect caretRect, {Matrix4? transform}) {
     if (!hasInputConnection) {
       return;
     }
 
     _connection?.setEditableSizeAndTransform(
       rect.size,
-      Matrix4.translationValues(0, 0, 0),
+      transform ?? Matrix4.identity(),
     );
 
     _connection?.setCaretRect(caretRect);
+    _connection?.setComposingRect(caretRect);
   }
 
   void _onFocusChange() {
@@ -134,6 +139,10 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.fn ||
+        event.physicalKey == PhysicalKeyboardKey.fn) {
+      return KeyEventResult.ignored;
+    }
     if (_currentEditingState.composing.isCollapsed) {
       return widget.onKeyEvent(focusNode, event);
     }
@@ -160,6 +169,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       _connection!.show();
     } else {
       final config = TextInputConfiguration(
+        viewId: View.of(context).viewId,
         inputType: widget.inputType,
         inputAction: widget.inputAction,
         keyboardAppearance: widget.keyboardAppearance,
@@ -179,9 +189,12 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   void _closeInputConnectionIfNeeded() {
+    _pendingUnmark?.cancel();
+    _pendingUnmark = null;
     if (_connection != null && _connection!.attached) {
       _connection!.close();
       _connection = null;
+      _currentEditingState = _initEditingState;
     }
   }
 
@@ -209,6 +222,15 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void updateEditingValue(TextEditingValue value) {
+    if (const bool.fromEnvironment('REMINAL_TRACE_IME')) {
+      debugPrint(
+        'IME update ${value.text.runes.toList()} '
+        'composing=${value.composing.start}:${value.composing.end}',
+      );
+    }
+    final previous = _currentEditingState;
+    _pendingUnmark?.cancel();
+    _pendingUnmark = null;
     _currentEditingState = value;
 
     // Get input after composing is done
@@ -219,6 +241,22 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       return;
     }
 
+    if (defaultTargetPlatform == TargetPlatform.macOS &&
+        !previous.composing.isCollapsed &&
+        value.text.replaceAll(_joinControls, '') ==
+            previous.text.replaceAll(_joinControls, '')) {
+      // macOS may unmark the existing text before replacing it in a second update.
+      _pendingUnmark = Timer(const Duration(milliseconds: 20), () {
+        _pendingUnmark = null;
+        _commitEditingValue();
+      });
+      return;
+    }
+
+    _commitEditingValue();
+  }
+
+  void _commitEditingValue() {
     widget.onComposing(null);
 
     if (_currentEditingState.text.length < _initEditingState.text.length) {
@@ -234,7 +272,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     // Reset editing state if composing is done
     if (_currentEditingState.composing.isCollapsed &&
         _currentEditingState.text != _initEditingState.text) {
-      _connection!.setEditingState(_initEditingState);
+      setEditingState(_initEditingState);
     }
   }
 

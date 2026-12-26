@@ -6,34 +6,29 @@
 
 <p align="center">A Flutter desktop terminal workspace for organizing repeatable project workflows.</p>
 
-Sexy Terminal combines dockable terminal panels with workspace profiles, so each project can reopen with its familiar terminal layout, sessions, and startup commands.
+Sexy Terminal is a native Flutter terminal for local and remote work. Open projects in separate windows, arrange terminals into docked tabs and splits, and return to running sessions after disconnecting.
 
 ## Features
 
-- **Native Flutter desktop app:** No webviews and no Electron. Sexy Terminal uses the GPU through Flutter's Impeller engine while keeping binary size and runtime resource consumption small. Your battery should be used for meaningful work.
-- **No tied AI models:** The terminal stays focused on terminal workflows and does not lock you into a built-in AI model.
-- **Private by default:** Zero telemetry, no account required, and all data stored locally on your device.
-- **Native multi-window workspaces:** Run multiple windows and workspaces, each with its own settings and layout.
-- **1,000+ built-in color themes:** Customize every workspace and terminal session with a large collection of themes.
-- **Randomized docking layouts:** Create varied workspace layouts with dockable, splittable, and tabbed terminal panels.
-- **Reliable session workflows:** Restart terminal sessions when an SSH connection gets stuck.
-- **Automatic startup commands:** Run a configured sequence automatically when a dock or workspace starts. This is useful for repeatable workflows such as remote development, model training, and monitoring.
-- **Persistent terminal sessions** while switching tabs.
-- **Named and colorized sessions** with per-session shells and working directories.
-- **Native file drag-and-drop support** for terminal workflows.
+- **Native desktop rendering.** Flutter uses Impeller for GPU-accelerated rendering, without Electron or webviews.
+- **Local and SSH workspaces.** Group named sessions by project, keep layouts on your device, and configure SSH port forwarding.
+- **Persistent sessions.** The daemon keeps sessions running when a workspace window closes or a client disconnects.
+- **Automatic startup commands.** Start shells or programs, then send a sequence of commands to set up repeatable workflows such as model training and monitoring.
+- **1,000+ color themes.** Choose a global theme or set a palette for an individual session.
+- **Resource monitor and file browser.** View live CPU, RAM, GPU, and VRAM readings where available. Browse, manage, and transfer files on the connected host.
+- **Multilingual input and file drops.** Use system input methods for text such as Chinese and Uyghur, and drop files into a terminal to insert their paths.
+- **Privacy.** Zero telemetry and no account required. Workspace profiles are stored on the machine running the daemon.
+- **Use your own tools.** Run coding agents and other CLI tools in the terminal with your choice of provider.
 
 ## Screenshots
 
+![Docked terminal workspace with multilingual input](screenshots/multilingual-terminal.png)
+
+![Workspace with terminal, resource monitor, and file browser](screenshots/workspace-tools.png)
+
 <p align="center">
-  <img src="screenshots/terminal-workspace.png" alt="Terminal workspace" width="48%">
-  <img src="screenshots/profile-editor.png" alt="Profile editor" width="48%">
-</p>
-<p align="center">
-  <img src="screenshots/terminal-session.png" alt="Terminal session" width="48%">
-  <img src="screenshots/session-settings.png" alt="Session settings" width="48%">
-</p>
-<p align="center">
-  <img src="screenshots/remote-development-workspace.png" alt="Remote development workspace" width="96%">
+  <img src="screenshots/ssh-port-forwarding.png" alt="SSH port forwarding settings" width="48%">
+  <img src="screenshots/connection-details.png" alt="Connection diagnostics and hardware inventory" width="48%">
 </p>
 
 ## Usage
