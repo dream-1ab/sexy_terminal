@@ -26,6 +26,8 @@ Sexy Terminal is a native Flutter terminal for local and remote work. Open proje
 
 ![Workspace with terminal, resource monitor, and file browser](screenshots/workspace-tools.png)
 
+![Workspace manager showing local and SSH connections](screenshots/workspace-manager.png)
+
 <p align="center">
   <img src="screenshots/ssh-port-forwarding.png" alt="SSH port forwarding settings" width="48%">
   <img src="screenshots/connection-details.png" alt="Connection diagnostics and hardware inventory" width="48%">
