@@ -33,6 +33,7 @@ class TerminalPane extends StatefulWidget {
     BuildContext,
     void Function(rpc.AttachRequest),
     VoidCallback,
+    VoidCallback?,
   )?
   controls;
   final DaemonConnection connection;
@@ -395,7 +396,60 @@ class _TerminalPaneState extends State<TerminalPane>
     _send(rpc.AttachRequest(protocolBytes: bytes));
   }
 
+  static const _touchDevices = {PointerDeviceKind.touch};
+
+  bool _usesTouchGestures(PointerEvent event) =>
+      widget.mobile && _touchDevices.contains(event.kind);
+
+  Widget _touchSurface(Widget child, Size cell) => GestureDetector(
+    supportedDevices: _touchDevices,
+    behavior: HitTestBehavior.opaque,
+    onTapDown: (_) => _momentum.stop(),
+    onTapUp: (details) {
+      if (_anchor != null) {
+        setState(() => _anchor = _selectionEnd = null);
+        _selectionPaint.value++;
+      }
+      if (_reportsMouse) {
+        final point = _cellAt(details.localPosition, cell);
+        _reportMouse(point, 0);
+        if (_screen!.mouseMode != rpc.MouseMode.MOUSE_PRESS) {
+          _reportMouse(point, 0, release: true);
+        }
+      } else {
+        _focus.requestFocus();
+        _textInput.currentState?.requestKeyboard();
+      }
+    },
+    onVerticalDragStart: (_) {
+      _momentum.stop();
+      _wheelRemainder = 0;
+    },
+    onVerticalDragUpdate: (details) =>
+        _scroll(details.localPosition, -details.delta.dy, cell, precise: true),
+    onVerticalDragEnd: (details) {
+      if (!_reportsMouse) {
+        _animateMomentum(cell, details.velocity.pixelsPerSecond.dy);
+      }
+    },
+    onLongPressStart: (details) {
+      _momentum.stop();
+      final point = _cellAt(details.localPosition, cell);
+      _anchor = _selectionEnd = point;
+      _selectionPaint.value++;
+    },
+    onLongPressMoveUpdate: (details) {
+      final point = _cellAt(details.localPosition, cell);
+      if (point != _selectionEnd) {
+        _selectionEnd = point;
+        _selectionPaint.value++;
+      }
+    },
+    child: child,
+  );
+
   void _pointerDown(PointerDownEvent event, Size cell) {
+    if (_usesTouchGestures(event)) return;
     _momentum.stop();
     _setScrollOffset(_scrollOffset);
     _focus.requestFocus();
@@ -423,6 +477,7 @@ class _TerminalPaneState extends State<TerminalPane>
   }
 
   void _pointerMove(PointerMoveEvent event, Size cell) {
+    if (_usesTouchGestures(event)) return;
     if (event.pointer != _dragPointer) return;
     final point = _cellAt(event.localPosition, cell);
     if (_mouseButton case final button?) {
@@ -443,6 +498,7 @@ class _TerminalPaneState extends State<TerminalPane>
   }
 
   void _pointerEnd(PointerEvent event, Size cell) {
+    if (_usesTouchGestures(event)) return;
     if (_dragPointer != event.pointer) return;
     if (_mouseButton case final button?) {
       if (_reportsMouse && _screen!.mouseMode != rpc.MouseMode.MOUSE_PRESS) {
@@ -535,6 +591,10 @@ class _TerminalPaneState extends State<TerminalPane>
   void _startMomentum(Size cell) {
     final velocity = _panVelocity?.getVelocity().pixelsPerSecond.dy ?? 0;
     _panVelocity = null;
+    _animateMomentum(cell, velocity);
+  }
+
+  void _animateMomentum(Size cell, double velocity) {
     if (_alternateActive || _history == 0 || velocity.abs() < 50) return;
     _momentumRowHeight = cell.height;
     _momentumAttachment = _attachment;
@@ -573,6 +633,7 @@ class _TerminalPaneState extends State<TerminalPane>
         if (_composingText != text) setState(() => _composingText = text);
       },
       deleteDetection: widget.mobile,
+      enableSuggestions: widget.mobile,
       onDelete: () {
         if (widget.mobile && _status == null) {
           _send(rpc.AttachRequest(key: rpc.Key(kind: rpc.Key_Kind.BACKSPACE)));
@@ -633,6 +694,17 @@ class _TerminalPaneState extends State<TerminalPane>
                     if (mounted) _resize(viewport);
                   });
                 }
+                final canvas = TerminalCanvas(
+                  rows: _viewRows(),
+                  cursor: !_alternateActive && _scrollOffset != 0
+                      ? null
+                      : _screen?.cursor,
+                  appearance: appearance,
+                  cell: cell,
+                  verticalOffset: _fractionalRow * cell.height,
+                  selectionChanges: _selectionPaint,
+                  selection: () => (_anchor, _selectionEnd),
+                );
                 return Stack(
                   fit: StackFit.expand,
                   children: [
@@ -688,17 +760,9 @@ class _TerminalPaneState extends State<TerminalPane>
                               });
                         }
                       },
-                      child: TerminalCanvas(
-                        rows: _viewRows(),
-                        cursor: !_alternateActive && _scrollOffset != 0
-                            ? null
-                            : _screen?.cursor,
-                        appearance: appearance,
-                        cell: cell,
-                        verticalOffset: _fractionalRow * cell.height,
-                        selectionChanges: _selectionPaint,
-                        selection: () => (_anchor, _selectionEnd),
-                      ),
+                      child: widget.mobile
+                          ? _touchSurface(canvas, cell)
+                          : canvas,
                     ),
                     if (_status == null && _focus.hasFocus)
                       if (_composingText case final String composing
@@ -798,9 +862,25 @@ class _TerminalPaneState extends State<TerminalPane>
     return Column(
       children: [
         Expanded(child: content),
-        controls(context, (request) {
-          if (_status == null) _send(request);
-        }, () => _textInput.currentState?.requestKeyboard()),
+        ListenableBuilder(
+          listenable: _selectionPaint,
+          builder: (context, _) => controls(
+            context,
+            (request) {
+              if (_status == null) _send(request);
+            },
+            () => _textInput.currentState?.requestKeyboard(),
+            _anchor != null && _selectionEnd != null
+                ? () {
+                    if (_anchor != null && _selectionEnd != null) {
+                      unawaited(
+                        Clipboard.setData(ClipboardData(text: _selectedText())),
+                      );
+                    }
+                  }
+                : null,
+          ),
+        ),
       ],
     );
   }

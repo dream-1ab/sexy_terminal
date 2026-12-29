@@ -462,8 +462,8 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
       themePreset: _sessionTheme(session),
       mobile: true,
       onRunningChanged: (_) => unawaited(_state.refreshConnection(connection)),
-      controls: (_, send, keyboard) =>
-          _TerminalKeys(send: send, showKeyboard: keyboard),
+      controls: (_, send, keyboard, copy) =>
+          _TerminalKeys(send: send, showKeyboard: keyboard, copy: copy),
     );
   }
 
@@ -557,7 +557,12 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
 }
 
 class _TerminalKeys extends StatefulWidget {
-  const _TerminalKeys({required this.send, required this.showKeyboard});
+  const _TerminalKeys({
+    required this.send,
+    required this.showKeyboard,
+    this.copy,
+  });
+  final VoidCallback? copy;
   final ValueChanged<rpc.AttachRequest> send;
   final VoidCallback showKeyboard;
 
@@ -606,6 +611,11 @@ class _TerminalKeysState extends State<_TerminalKeys> {
         ),
         Row(
           children: [
+            IconButton(
+              tooltip: 'Copy selection',
+              icon: const Icon(CupertinoIcons.doc_on_doc),
+              onPressed: widget.copy,
+            ),
             IconButton(
               tooltip: 'Paste',
               icon: const Icon(CupertinoIcons.doc_on_clipboard),

@@ -21,6 +21,7 @@ class CustomTextEdit extends StatefulWidget {
     this.inputAction = TextInputAction.newline,
     this.keyboardAppearance = Brightness.light,
     this.deleteDetection = false,
+    this.enableSuggestions = false,
   });
 
   final Widget child;
@@ -48,6 +49,8 @@ class CustomTextEdit extends StatefulWidget {
   final Brightness keyboardAppearance;
 
   final bool deleteDetection;
+
+  final bool enableSuggestions;
 
   @override
   CustomTextEditState createState() => CustomTextEditState();
@@ -174,7 +177,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
         inputAction: widget.inputAction,
         keyboardAppearance: widget.keyboardAppearance,
         autocorrect: false,
-        enableSuggestions: false,
+        enableSuggestions: widget.enableSuggestions,
         enableIMEPersonalizedLearning: false,
       );
 
