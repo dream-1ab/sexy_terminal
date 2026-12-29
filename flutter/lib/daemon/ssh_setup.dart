@@ -117,6 +117,10 @@ exit $process.ExitCode
     ]);
   }
 
+  Future<void> testAuthentication() async {
+    await _run('echo sexy_terminal_ssh_ready');
+  }
+
   Future<({String path, bool uploaded})> prepare(
     String executable,
     void Function(String) progress, {

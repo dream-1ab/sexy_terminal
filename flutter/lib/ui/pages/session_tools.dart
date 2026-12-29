@@ -9,23 +9,42 @@ import 'package:grpc/grpc.dart' show CallOptions;
 
 import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
 import '../components/form_text_field.dart';
+import '../components/sectioned_dialog.dart';
+import '../components/terminal_theme_gallery.dart';
+import '../components/terminal_theme_preview.dart';
+import '../../terminal_appearance.dart';
+import '../../theme_presets.dart';
 
 const _options = Duration(seconds: 8);
 
 Future<void> editSessionProfile(
   BuildContext context,
   rpc.TerminalDaemonClient client,
-  rpc.SessionRef session,
-) async {
+  rpc.SessionInfo session, {
+  required List<TerminalThemePreset> presets,
+  required TerminalThemePreset? theme,
+  required String globalThemeId,
+  required TerminalAppearanceProfile appearance,
+  required ValueChanged<rpc.SessionInfo> onUpdated,
+}) async {
   try {
     final settings = await client.getSessionProfile(
-      session,
+      session.session,
       options: CallOptions(timeout: _options),
     );
     if (!context.mounted) return;
-    await showMacosSheet<void>(
+    await showSectionedDialog<void>(
       context: context,
-      builder: (_) => _ProfileEditor(client: client, settings: settings),
+      builder: (_) => _ProfileEditor(
+        client: client,
+        settings: settings,
+        session: session,
+        presets: presets,
+        theme: theme,
+        globalThemeId: globalThemeId,
+        appearance: appearance,
+        onUpdated: onUpdated,
+      ),
     );
   } catch (error) {
     if (context.mounted) {
@@ -50,22 +69,40 @@ Future<void> editSessionProfile(
 }
 
 class _ProfileEditor extends StatefulWidget {
-  const _ProfileEditor({required this.client, required this.settings});
+  const _ProfileEditor({
+    required this.client,
+    required this.settings,
+    required this.session,
+    required this.presets,
+    required this.theme,
+    required this.globalThemeId,
+    required this.appearance,
+    required this.onUpdated,
+  });
   final rpc.TerminalDaemonClient client;
   final rpc.SessionSettings settings;
+  final rpc.SessionInfo session;
+  final List<TerminalThemePreset> presets;
+  final TerminalThemePreset? theme;
+  final String globalThemeId;
+  final TerminalAppearanceProfile appearance;
+  final ValueChanged<rpc.SessionInfo> onUpdated;
 
   @override
   State<_ProfileEditor> createState() => _ProfileEditorState();
 }
 
 class _ProfileEditorState extends State<_ProfileEditor> {
+  late var _session = widget.session;
+  late final _name = TextEditingController(text: _session.session.name);
+  late var _theme = widget.theme;
+  var _themeChanged = false;
   late final _program = TextEditingController(text: widget.settings.program);
   late final _directory = TextEditingController(
     text: widget.settings.workingDirectory,
   );
   late final _args = TextEditingController(
-    text: const JsonEncoder.withIndent('  ')
-        .convert(widget.settings.args.toList()),
+    text: jsonEncode(widget.settings.args.toList()),
   );
   late final _environment = [
     for (final entry in widget.settings.environment.entries)
@@ -88,6 +125,14 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       _error = null;
     });
     try {
+      final name = _name.text.trim();
+      if (name.isEmpty ||
+          name.contains('/') ||
+          name.runes.any((rune) => rune < 32 || (rune >= 127 && rune <= 159))) {
+        throw const FormatException(
+          'Enter a tab name without slashes or control characters.',
+        );
+      }
       final args = (jsonDecode(_args.text) as List).cast<String>();
       final env = <String, String>{};
       for (final entry in _environment) {
@@ -113,7 +158,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       final startup = _startup.text.replaceAll('\r\n', '\n');
       await widget.client.updateSessionProfile(
         rpc.SessionSettings(
-          session: widget.settings.session,
+          session: _session.session,
           program: _program.text.trim().isEmpty ? null : _program.text.trim(),
           workingDirectory: _directory.text.trim().isEmpty
               ? null
@@ -129,6 +174,42 @@ class _ProfileEditorState extends State<_ProfileEditor> {
         ),
         options: CallOptions(timeout: _options),
       );
+      if (name != _session.session.name) {
+        _session = await widget.client.renameSession(
+          rpc.RenameSessionRequest(session: _session.session, newName: name),
+          options: CallOptions(timeout: _options),
+        );
+        if (mounted) widget.onUpdated(_session);
+      }
+      if (_themeChanged) {
+        final listing = await widget.client.list(
+          rpc.Empty(),
+          options: CallOptions(timeout: _options),
+        );
+        final latest = listing.sessions.firstWhere(
+          (entry) =>
+              entry.id == _session.id &&
+              entry.session.workspace == _session.session.workspace,
+        );
+        final metadata = latest.metadata.json.isEmpty
+            ? <String, dynamic>{}
+            : jsonDecode(latest.metadata.json) as Map<String, dynamic>;
+        if (_theme case final theme?) {
+          metadata['terminalTheme'] = theme.toJson();
+        } else {
+          metadata.remove('terminalTheme');
+        }
+        final encoded = rpc.ProfileMetadata(json: jsonEncode(metadata));
+        await widget.client.updateSessionMetadata(
+          rpc.UpdateSessionMetadataRequest(
+            session: latest.session,
+            metadata: encoded,
+          ),
+          options: CallOptions(timeout: _options),
+        );
+        _session = latest..metadata = encoded;
+        if (mounted) widget.onUpdated(_session);
+      }
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (mounted)
@@ -140,108 +221,129 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => MacosSheet(
-    child: SizedBox(
-      width: 540,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => SectionedDialog(
+    title: 'Edit terminal',
+    canClose: !_saving,
+    sections: [
+      DialogSection('General', [
+        _field(_name, 'Tab name'),
+        _field(_directory, 'Working directory'),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Edit ${widget.settings.session.name}',
-              style: MacosTheme.of(context).typography.title2,
+            Expanded(
+              child: _field(_program, 'Program (empty uses default shell)'),
             ),
-            const SizedBox(height: 12),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _field(_program, 'Program (empty uses default shell)'),
-                    _field(_directory, 'Working directory'),
-                    _field(_args, 'Arguments (JSON array)', lines: 3),
-                    _environmentFields(),
-                    _field(
-                      _startup,
-                      'Startup commands (one per line)',
-                      lines: 4,
-                    ),
-                    Row(
-                      children: [
-                        Expanded(child: Text('Start when the daemon starts')),
-                        MacosSwitch(
-                          value: _autoStart,
-                          onChanged: _saving
-                              ? null
-                              : (value) => setState(() => _autoStart = value),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Expanded(child: Text('Restart policy')),
-                        MacosPopupButton<rpc.SessionSettings_Restart>(
-                          value: _restart,
-                          items: const [
-                            MacosPopupMenuItem(
-                              value: rpc.SessionSettings_Restart.NEVER,
-                              child: Text('Never'),
-                            ),
-                            MacosPopupMenuItem(
-                              value: rpc.SessionSettings_Restart.ON_FAILURE,
-                              child: Text('On failure'),
-                            ),
-                            MacosPopupMenuItem(
-                              value: rpc.SessionSettings_Restart.ALWAYS,
-                              child: Text('Always'),
-                            ),
-                          ],
-                          onChanged: _saving
-                              ? null
-                              : (value) {
-                                  if (value != null)
-                                    setState(() => _restart = value);
-                                },
-                        ),
-                      ],
-                    ),
-                    if (_restart != rpc.SessionSettings_Restart.NEVER)
-                      _field(_delay, 'Restart delay (ms)'),
-                    const Padding(
-                      padding: EdgeInsets.only(top: 12),
-                      child: Text(
-                        'Changes apply the next time the terminal starts.',
-                      ),
-                    ),
-                    if (_error case final error?) SelectableText(error),
-                  ],
-                ),
-              ),
+            const SizedBox(width: 10),
+            Expanded(child: _field(_args, 'Arguments (JSON array)')),
+          ],
+        ),
+        _field(_startup, 'Startup commands (one per line)', lines: 4),
+        const Text(
+          'The tab name changes on save. Launch settings apply on the next start.',
+        ),
+      ]),
+      DialogSection('Color theme', [
+        Text(_theme?.name ?? 'Use global theme'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            PushButton(
+              controlSize: ControlSize.regular,
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      final preset = await showTerminalThemeGallery(
+                        context,
+                        presets: widget.presets,
+                        selectedPresetId: _theme?.id ?? widget.globalThemeId,
+                      );
+                      if (!mounted || preset == null) return;
+                      setState(() {
+                        _theme = preset;
+                        _themeChanged = true;
+                      });
+                    },
+              child: const Text('Choose theme…'),
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PushButton(
-                  controlSize: ControlSize.regular,
-                  onPressed: _saving ? null : () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                const SizedBox(width: 8),
-                PushButton(
-                  controlSize: ControlSize.regular,
-                  onPressed: _saving ? null : _save,
-                  child: Text(_saving ? 'Saving…' : 'Save'),
-                ),
-              ],
+            PushButton(
+              controlSize: ControlSize.regular,
+              secondary: true,
+              onPressed: _saving || _theme == null
+                  ? null
+                  : () => setState(() {
+                      _theme = null;
+                      _themeChanged = true;
+                    }),
+              child: const Text('Use global theme'),
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        TerminalThemePreview(
+          appearance: widget.appearance.copyWith(theme: _theme?.theme),
+        ),
+      ]),
+      DialogSection('Environment', [_environmentFields()]),
+      DialogSection('Daemon', [
+        Row(
+          children: [
+            Expanded(child: Text('Start when the daemon starts')),
+            MacosSwitch(
+              value: _autoStart,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _autoStart = value),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            const Expanded(child: Text('Restart policy')),
+            MacosPopupButton<rpc.SessionSettings_Restart>(
+              value: _restart,
+              items: const [
+                MacosPopupMenuItem(
+                  value: rpc.SessionSettings_Restart.NEVER,
+                  child: Text('Never'),
+                ),
+                MacosPopupMenuItem(
+                  value: rpc.SessionSettings_Restart.ON_FAILURE,
+                  child: Text('On failure'),
+                ),
+                MacosPopupMenuItem(
+                  value: rpc.SessionSettings_Restart.ALWAYS,
+                  child: Text('Always'),
+                ),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (value) {
+                      if (value != null) setState(() => _restart = value);
+                    },
+            ),
+          ],
+        ),
+        if (_restart != rpc.SessionSettings_Restart.NEVER)
+          _field(_delay, 'Restart delay (ms)'),
+      ]),
+    ],
+    status: _error == null ? null : SelectableText(_error!),
+    actions: [
+      PushButton(
+        controlSize: ControlSize.regular,
+        secondary: true,
+        onPressed: _saving ? null : () => Navigator.pop(context),
+        child: const Text('Cancel'),
       ),
-    ),
+      PushButton(
+        controlSize: ControlSize.regular,
+        onPressed: _saving ? null : _save,
+        child: Text(_saving ? 'Saving…' : 'Save changes'),
+      ),
+    ],
   );
 
   Widget _environmentFields() => Padding(
@@ -335,7 +437,14 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   @override
   void dispose() {
-    for (final controller in [_program, _directory, _args, _startup, _delay]) {
+    for (final controller in [
+      _name,
+      _program,
+      _directory,
+      _args,
+      _startup,
+      _delay,
+    ]) {
       controller.dispose();
     }
     for (final entry in _environment) {
@@ -359,69 +468,4 @@ class _EnvironmentEntry {
     keyController.dispose();
     valueController.dispose();
   }
-}
-
-class SessionNameSheet extends StatefulWidget {
-  const SessionNameSheet({super.key, required this.initialName});
-
-  final String initialName;
-
-  @override
-  State<SessionNameSheet> createState() => _SessionNameSheetState();
-}
-
-class _SessionNameSheetState extends State<SessionNameSheet> {
-  late final _name = TextEditingController(text: widget.initialName);
-
-  void _save() {
-    final name = _name.text.trim();
-    if (name.isNotEmpty) Navigator.pop(context, name);
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => MacosSheet(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Rename terminal',
-            style: MacosTheme.of(context).typography.headline,
-          ),
-          const SizedBox(height: 12),
-          MacosTextField(
-            controller: _name,
-            placeholder: 'Terminal name',
-            autofocus: true,
-            onSubmitted: (_) => _save(),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              PushButton(
-                controlSize: ControlSize.regular,
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              const SizedBox(width: 8),
-              PushButton(
-                controlSize: ControlSize.regular,
-                onPressed: _save,
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
 }

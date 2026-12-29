@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:fixnum/fixnum.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kPrimaryMouseButton;
@@ -18,6 +20,8 @@ import '../components/app_context_menu.dart';
 import '../components/window_file_drop.dart';
 import '../../daemon/generated/filesystem.pbgrpc.dart';
 import '../components/form_text_field.dart';
+import '../components/launcher_controls.dart';
+import '../components/name_dialog.dart';
 
 class FileBrowserPane extends StatefulWidget {
   const FileBrowserPane({super.key, required this.client});
@@ -48,6 +52,39 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
   String? _directory, _error;
   bool _loading = false;
   bool _grid = true;
+  bool _showInspector = false;
+  String _query = '';
+  final _search = TextEditingController();
+  _FileSort _sort = _FileSort.name;
+
+  (List<DirectoryEntry>, String, _FileSort)? _visibleKey;
+  List<DirectoryEntry> _visibleCache = [];
+
+  List<DirectoryEntry> get _visibleEntries {
+    final key = (_entries, _query, _sort);
+    if (_visibleKey == key) return _visibleCache;
+    final entries = _entries
+        .where((entry) => entry.name.toLowerCase().contains(_query))
+        .toList();
+    if (_sort != _FileSort.name) {
+      entries.sort((left, right) {
+        final folderOrder =
+            (_isDirectory(right) ? 1 : 0) - (_isDirectory(left) ? 1 : 0);
+        if (folderOrder != 0) return folderOrder;
+        final order = switch (_sort) {
+          _FileSort.name => 0,
+          _FileSort.size => right.metadata.size.compareTo(left.metadata.size),
+          _FileSort.modified => right.metadata.modifiedUnixMs.compareTo(
+            left.metadata.modifiedUnixMs,
+          ),
+        };
+        return order == 0 ? left.name.compareTo(right.name) : order;
+      });
+    }
+    _visibleKey = key;
+    return _visibleCache = entries;
+  }
+
   int? _selectionPointer;
   Offset? _selectionOrigin;
   Rect? _selectionBox;
@@ -116,6 +153,8 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
         if (_directory != path) {
           _selected.clear();
           _typedPrefix = '';
+          _query = '';
+          _search.clear();
         }
         if (historyIndex != null) {
           _historyIndex = historyIndex;
@@ -388,9 +427,11 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
 
   Future<void> _nameEntry(String directory, [String? previous]) =>
       _mutate(() async {
-        final name = await showMacosSheet<String>(
-          context: context,
-          builder: (_) => _EntryNameSheet(previous: previous),
+        final name = await showNameDialog(
+          context,
+          title: previous == null ? 'New folder' : 'Rename',
+          label: previous == null ? 'Folder name' : 'Name',
+          initialValue: previous,
         );
         if (name == null || name == previous || !mounted) return;
         final target = FileTransfer.joinChild(_paths, directory, name);
@@ -523,14 +564,15 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
       ..reset()
       ..start();
     _typedPrefix += character.toLowerCase();
-    final index = _entries.indexWhere(
+    final entries = _visibleEntries;
+    final index = entries.indexWhere(
       (entry) => entry.name.toLowerCase().startsWith(_typedPrefix),
     );
     if (index >= 0) {
       setState(
         () => _selected
           ..clear()
-          ..add(_entries[index].name),
+          ..add(entries[index].name),
       );
       _revealItem(index);
     }
@@ -638,18 +680,23 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
     if (_selectionBox != null) setState(() => _selectionBox = null);
   }
 
-  Widget _entry(String directory, DirectoryEntry entry) {
+  Widget _entry(
+    String directory,
+    DirectoryEntry entry, {
+    bool showColumns = false,
+  }) {
     final path = _paths.join(directory, entry.name);
     final isDirectory = _isDirectory(entry);
     final isLink = entry.metadata.kind == FileKind.FILE_KIND_SYMLINK;
     final canOpen = !_busy && (isDirectory || isLink);
     final icon = MacosIcon(
       isDirectory
-          ? CupertinoIcons.folder
+          ? CupertinoIcons.folder_fill
           : isLink
           ? CupertinoIcons.link
           : CupertinoIcons.doc,
-      size: _grid ? 32 : 18,
+      size: _grid ? 34 : 16,
+      color: isDirectory ? const Color(0xff72b5fa) : const Color(0xffbaabdf),
     );
     final name = Text(
       entry.name,
@@ -744,6 +791,24 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
                       icon,
                       const SizedBox(width: 8),
                       Expanded(child: name),
+                      if (showColumns) ...[
+                        SizedBox(
+                          width: 88,
+                          child: Text(
+                            isDirectory
+                                ? '—'
+                                : _formatSize(entry.metadata.size.toInt()),
+                            style: theme.typography.caption2,
+                          ),
+                        ),
+                        SizedBox(
+                          width: 92,
+                          child: Text(
+                            _modifiedDate(entry),
+                            style: theme.typography.caption2,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
           ),
@@ -775,6 +840,7 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
   }
 
   Widget _selectionDetails() {
+    final directory = _directory;
     final entries = _entries
         .where((entry) => _selected.contains(entry.name))
         .toList();
@@ -791,10 +857,23 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
     return ListView(
       padding: const EdgeInsets.all(10),
       children: [
-        Text('Selection', style: typography.headline),
+        Row(
+          children: [
+            Expanded(child: Text('Inspector', style: typography.headline)),
+            MacosIconButton(
+              semanticLabel: 'Hide inspector',
+              icon: const MacosIcon(CupertinoIcons.xmark, size: 12),
+              onPressed: () => setState(() => _showInspector = false),
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         Text(
-          entries.isEmpty ? 'No items selected' : '${entries.length} selected',
+          entries.isEmpty
+              ? (directory == null
+                    ? 'No items selected'
+                    : _paths.basename(directory))
+              : '${entries.length} selected',
           style: typography.body,
         ),
         if (entries.isNotEmpty) ...[
@@ -812,6 +891,19 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
         ],
         if (single != null) ...[
           const SizedBox(height: 12),
+          if (directory != null &&
+              single.metadata.kind == FileKind.FILE_KIND_FILE &&
+              _isPreviewable(single.name))
+            _FileTextPreview(
+              key: ValueKey((
+                directory,
+                single.name,
+                single.metadata.modifiedUnixMs,
+              )),
+              client: widget.client,
+              path: _paths.join(directory, single.name),
+              size: single.metadata.size,
+            ),
           Text(single.name, style: typography.headline),
           if (single.metadata.hasModifiedUnixMs())
             Text(
@@ -826,6 +918,33 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
         ],
       ],
     );
+  }
+
+  bool _isPreviewable(String name) => const {
+    '.txt',
+    '.md',
+    '.json',
+    '.toml',
+    '.yaml',
+    '.yml',
+    '.log',
+    '.py',
+    '.sh',
+    '.csv',
+    '.rs',
+    '.dart',
+    '.xml',
+    '.html',
+    '.ini',
+    '.conf',
+  }.contains(p.extension(name).toLowerCase());
+
+  String _modifiedDate(DirectoryEntry entry) {
+    if (!entry.metadata.hasModifiedUnixMs()) return '—';
+    final date = DateTime.fromMillisecondsSinceEpoch(
+      entry.metadata.modifiedUnixMs.toInt(),
+    ).toLocal();
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
   }
 
   String _formatSize(int bytes) {
@@ -846,10 +965,37 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
     _listingFocus.dispose();
     _listingScroll.dispose();
     _address.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  Widget _navigation(String? directory) {
+  void _togglePathEditor(String directory) => setState(() {
+    _address.text = directory;
+    _editingPath = !_editingPath;
+  });
+
+  Widget _navigationIcon(
+    String label,
+    IconData icon,
+    VoidCallback? onPressed,
+  ) => MacosTooltip(
+    message: label,
+    child: MacosIconButton(
+      semanticLabel: label,
+      backgroundColor: const Color(0x00000000),
+      disabledColor: const Color(0x00000000),
+      icon: MacosIcon(
+        icon,
+        size: 14,
+        color: onPressed == null
+            ? const Color(0xff666666)
+            : const Color(0xffc0c0c0),
+      ),
+      onPressed: onPressed,
+    ),
+  );
+
+  Widget _navigation(String? directory, String? home) {
     final segments = <String>[];
     var segment = directory;
     while (segment != null) {
@@ -860,26 +1006,24 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
     final theme = MacosTheme.of(context);
     return Row(
       children: [
-        PushButton(
-          controlSize: ControlSize.small,
-          onPressed: !_busy && _historyIndex > 0
+        _navigationIcon(
+          'Back',
+          CupertinoIcons.chevron_left,
+          !_busy && _historyIndex > 0
               ? () => _open(_history[_historyIndex - 1], _historyIndex - 1)
               : null,
-          child: Semantics(
-            label: 'Back',
-            child: const MacosIcon(CupertinoIcons.chevron_left, size: 13),
-          ),
         ),
-        const SizedBox(width: 4),
-        PushButton(
-          controlSize: ControlSize.small,
-          onPressed: !_busy && _historyIndex + 1 < _history.length
+        _navigationIcon(
+          'Forward',
+          CupertinoIcons.chevron_right,
+          !_busy && _historyIndex + 1 < _history.length
               ? () => _open(_history[_historyIndex + 1], _historyIndex + 1)
               : null,
-          child: Semantics(
-            label: 'Forward',
-            child: const MacosIcon(CupertinoIcons.chevron_right, size: 13),
-          ),
+        ),
+        _navigationIcon(
+          'Home',
+          CupertinoIcons.house,
+          _busy || home == null || home.isEmpty ? null : () => _open(home),
         ),
         const SizedBox(width: 8),
         Expanded(
@@ -935,17 +1079,12 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
                 ),
         ),
         const SizedBox(width: 6),
-        PushButton(
-          controlSize: ControlSize.small,
-          onPressed: _busy || directory == null
+        _navigationIcon(
+          _editingPath ? 'Show breadcrumbs' : 'Edit path',
+          _editingPath ? CupertinoIcons.list_bullet : CupertinoIcons.pencil,
+          _busy || directory == null
               ? null
-              : () {
-                  setState(() {
-                    _address.text = directory;
-                    _editingPath = !_editingPath;
-                  });
-                },
-          child: Text(_editingPath ? 'Breadcrumbs' : 'Edit path'),
+              : () => _togglePathEditor(directory),
         ),
       ],
     );
@@ -955,155 +1094,272 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
   Widget build(BuildContext context) {
     final directory = _directory;
     final home = _locations?.home;
-    final content = Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _navigation(directory),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              PushButton(
-                controlSize: ControlSize.small,
-                onPressed: _busy || home == null || home.isEmpty
-                    ? null
-                    : () => _open(home),
-                child: const Text('Home'),
-              ),
-              PushButton(
-                controlSize: ControlSize.small,
-                onPressed: _busy ? null : () => _open(directory),
-                child: const Text('Refresh'),
-              ),
-              PushButton(
-                controlSize: ControlSize.small,
-                onPressed: _busy || directory == null ? null : _chooseUpload,
-                child: const Text('Upload…'),
-              ),
-              PushButton(
-                controlSize: ControlSize.small,
-                onPressed: _busy || directory == null
-                    ? null
-                    : () => _chooseUpload(folder: true),
-                child: const Text('Upload folder…'),
-              ),
-              PushButton(
-                controlSize: ControlSize.small,
-                onPressed: _busy || directory == null
-                    ? null
-                    : () => _nameEntry(directory),
-                child: const Text('New folder…'),
-              ),
-              if (_clipboard.isNotEmpty)
+    final visible = _visibleEntries;
+    final theme = MacosTheme.of(context);
+    final content = ColoredBox(
+      color: launcherBackground,
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    directory == null
+                        ? 'File Browser'
+                        : _paths.basename(directory),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.headline,
+                  ),
+                ),
                 PushButton(
                   controlSize: ControlSize.small,
+                  secondary: true,
                   onPressed: _busy || directory == null
                       ? null
-                      : () => _paste(directory),
-                  child: Text('Paste (${_clipboard.length})'),
+                      : () => _nameEntry(directory),
+                  child: const Text('New folder'),
                 ),
-              if (_selected.isNotEmpty && directory != null)
+                const SizedBox(width: 6),
                 PushButton(
                   controlSize: ControlSize.small,
-                  onPressed: _busy ? null : () => _downloadSelected(directory),
-                  child: Text('Download (${_selected.length})…'),
+                  color: launcherBlue,
+                  onPressed: _busy || directory == null ? null : _chooseUpload,
+                  child: const Text('Upload'),
                 ),
-              if (_selected.isNotEmpty && directory != null)
-                PushButton(
-                  controlSize: ControlSize.small,
-                  onPressed: _busy
-                      ? null
-                      : () => _delete(directory, _selected.toList()),
-                  child: Text('Delete (${_selected.length})…'),
-                ),
-              MacosPopupButton<bool>(
-                value: _grid,
-                items: const [
-                  MacosPopupMenuItem(value: false, child: Text('List')),
-                  MacosPopupMenuItem(value: true, child: Text('Grid')),
-                ],
-                onChanged: (value) => setState(() => _grid = value ?? false),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (_error case final error?) SelectableText(error),
-          if (_loading || _mutating || _progress != null)
-            Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const ProgressCircle(radius: 7),
-                Text(
-                  _progress ??
-                      (_loading ? 'Loading directory…' : 'Updating files…'),
-                  style: MacosTheme.of(context).typography.caption1,
-                ),
-                if (_transfer != null)
-                  PushButton(
-                    controlSize: ControlSize.small,
-                    onPressed: () => unawaited(_transfer?.cancel()),
-                    child: const Text('Cancel transfer'),
+                ContextMenuButton(
+                  horizontal: true,
+                  onPressedAt: (position) => showAppContextMenu(
+                    context,
+                    globalPosition: position,
+                    actions: [
+                      AppContextMenuAction(
+                        label: 'Upload folder…',
+                        icon: CupertinoIcons.square_arrow_up,
+                        enabled: !_busy && directory != null,
+                        onSelected: () => _chooseUpload(folder: true),
+                      ),
+                      AppContextMenuAction(
+                        label: 'Refresh',
+                        icon: CupertinoIcons.arrow_clockwise,
+                        enabled: !_busy,
+                        onSelected: () => _open(directory),
+                      ),
+                      AppContextMenuAction(
+                        label: 'Edit path',
+                        icon: CupertinoIcons.pencil,
+                        enabled: !_busy && directory != null,
+                        onSelected: () => _togglePathEditor(directory!),
+                      ),
+                      if (_clipboard.isNotEmpty)
+                        AppContextMenuAction(
+                          label: 'Paste (${_clipboard.length})',
+                          icon: CupertinoIcons.doc_on_clipboard,
+                          enabled: !_busy && directory != null,
+                          onSelected: () => _paste(directory!),
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
-          if (directory != null && _entries.isEmpty && !_loading)
-            const Text('This directory is empty.'),
-          if (directory != null)
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final listing = _grid
-                      ? GridView.builder(
-                          controller: _listingScroll,
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: _gridTileWidth,
-                                mainAxisExtent: _gridTileHeight,
-                              ),
-                          itemCount: _entries.length,
-                          itemBuilder: (_, index) =>
-                              _entry(directory, _entries[index]),
-                        )
-                      : ListView.builder(
-                          controller: _listingScroll,
-                          itemExtent: _listItemHeight,
-                          itemCount: _entries.length,
-                          itemBuilder: (_, index) =>
-                              _entry(directory, _entries[index]),
-                        );
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: Focus(
-                          focusNode: _listingFocus,
-                          autofocus: true,
-                          onKeyEvent: _typeToSelect,
-                          child: _dragSelectable(listing),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 1,
-                        height: double.infinity,
-                        child: ColoredBox(
-                          color: MacosTheme.of(context).dividerColor,
-                        ),
-                      ),
-                      SizedBox(
-                        width: (constraints.maxWidth * 0.32)
-                            .clamp(0, 176)
-                            .toDouble(),
-                        child: _selectionDetails(),
-                      ),
-                    ],
-                  );
-                },
-              ),
+            const SizedBox(height: 6),
+            _navigation(directory, home),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                MacosIconButton(
+                  semanticLabel: 'Grid view',
+                  icon: const MacosIcon(
+                    CupertinoIcons.square_grid_2x2,
+                    size: 14,
+                  ),
+                  onPressed: () => setState(() => _grid = true),
+                  backgroundColor: _grid ? launcherSidebar : null,
+                ),
+                MacosIconButton(
+                  semanticLabel: 'List view',
+                  icon: const MacosIcon(CupertinoIcons.list_bullet, size: 14),
+                  onPressed: () => setState(() => _grid = false),
+                  backgroundColor: !_grid ? launcherSidebar : null,
+                ),
+                const SizedBox(width: 4),
+                MacosPopupButton<_FileSort>(
+                  value: _sort,
+                  items: [
+                    for (final sort in _FileSort.values)
+                      MacosPopupMenuItem(value: sort, child: Text(sort.label)),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _sort = value ?? _FileSort.name),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: MacosSearchField(
+                    controller: _search,
+                    placeholder: 'Search folder',
+                    onChanged: (value) => setState(() {
+                      _query = value.trim().toLowerCase();
+                      _selected.clear();
+                    }),
+                  ),
+                ),
+                MacosIconButton(
+                  semanticLabel: 'Toggle inspector',
+                  icon: const MacosIcon(CupertinoIcons.sidebar_right, size: 14),
+                  onPressed: () =>
+                      setState(() => _showInspector = !_showInspector),
+                ),
+              ],
             ),
-        ],
+            const SizedBox(height: 8),
+            if (_error case final error?) SelectableText(error),
+            if (_loading || _mutating || _progress != null)
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const ProgressCircle(radius: 7),
+                  Text(
+                    _progress ??
+                        (_loading ? 'Loading directory…' : 'Updating files…'),
+                    style: MacosTheme.of(context).typography.caption1,
+                  ),
+                  if (_transfer != null)
+                    PushButton(
+                      controlSize: ControlSize.small,
+                      onPressed: () => unawaited(_transfer?.cancel()),
+                      child: const Text('Cancel transfer'),
+                    ),
+                ],
+              ),
+            if (directory != null && visible.isEmpty && !_loading)
+              Text(
+                _query.isEmpty
+                    ? 'This directory is empty.'
+                    : 'No matching items.',
+              ),
+            if (directory != null)
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final inspectorWidth = _showInspector
+                        ? (constraints.maxWidth * 0.32).clamp(0, 176).toDouble()
+                        : 0.0;
+                    final showColumns =
+                        constraints.maxWidth - inspectorWidth >= 340;
+                    final listing = _grid
+                        ? GridView.builder(
+                            controller: _listingScroll,
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: _gridTileWidth,
+                                  mainAxisExtent: _gridTileHeight,
+                                ),
+                            itemCount: visible.length,
+                            itemBuilder: (_, index) =>
+                                _entry(directory, visible[index]),
+                          )
+                        : ListView.builder(
+                            controller: _listingScroll,
+                            itemExtent: _listItemHeight,
+                            itemCount: visible.length,
+                            itemBuilder: (_, index) => _entry(
+                              directory,
+                              visible[index],
+                              showColumns: showColumns,
+                            ),
+                          );
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Focus(
+                            focusNode: _listingFocus,
+                            autofocus: true,
+                            onKeyEvent: _typeToSelect,
+                            child: Column(
+                              children: [
+                                if (!_grid && showColumns)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Expanded(child: Text('Name')),
+                                        const SizedBox(
+                                          width: 88,
+                                          child: Text('Size'),
+                                        ),
+                                        const SizedBox(
+                                          width: 92,
+                                          child: Text('Modified'),
+                                        ),
+                                        const SizedBox(width: 28),
+                                      ],
+                                    ),
+                                  ),
+                                Expanded(child: _dragSelectable(listing)),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (_showInspector) ...[
+                          SizedBox(
+                            width: 1,
+                            height: double.infinity,
+                            child: ColoredBox(
+                              color: MacosTheme.of(context).dividerColor,
+                            ),
+                          ),
+                          SizedBox(
+                            width: inspectorWidth,
+                            child: _selectionDetails(),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ),
+            if (directory != null)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _selected.isEmpty
+                          ? '${visible.length} items'
+                          : '${_selected.length} selected',
+                      style: theme.typography.caption2,
+                    ),
+                  ),
+                  if (_selected.isNotEmpty) ...[
+                    LauncherLink(
+                      'Download',
+                      onPressed: _busy
+                          ? null
+                          : () => _downloadSelected(directory),
+                    ),
+                    LauncherLink(
+                      'Delete',
+                      onPressed: _busy
+                          ? null
+                          : () => _delete(directory, _selected.toList()),
+                    ),
+                  ],
+                  LauncherLink(
+                    'Refresh',
+                    icon: CupertinoIcons.arrow_clockwise,
+                    onPressed: _busy ? null : () => _open(directory),
+                  ),
+                ],
+              ),
+          ],
+        ),
       ),
     );
     return Platform.isMacOS || Platform.isWindows
@@ -1115,61 +1371,93 @@ class _FileBrowserPaneState extends State<FileBrowserPane> {
   }
 }
 
-class _EntryNameSheet extends StatefulWidget {
-  const _EntryNameSheet({this.previous});
-  final String? previous;
+enum _FileSort {
+  name('Name'),
+  modified('Modified'),
+  size('Size');
 
-  @override
-  State<_EntryNameSheet> createState() => _EntryNameSheetState();
+  const _FileSort(this.label);
+  final String label;
 }
 
-class _EntryNameSheetState extends State<_EntryNameSheet> {
-  late final _name = TextEditingController(text: widget.previous);
+class _FileTextPreview extends StatefulWidget {
+  const _FileTextPreview({
+    super.key,
+    required this.client,
+    required this.path,
+    required this.size,
+  });
 
-  void _save() {
-    if (_name.text.isNotEmpty) Navigator.pop(context, _name.text);
+  final FileSystemClient client;
+  final String path;
+  final Int64 size;
+
+  @override
+  State<_FileTextPreview> createState() => _FileTextPreviewState();
+}
+
+class _FileTextPreviewState extends State<_FileTextPreview> {
+  static const _limit = 8192;
+  late final _download = widget.client.download(
+    DownloadRequest(path: widget.path, length: Int64(_limit)),
+    options: CallOptions(timeout: const Duration(seconds: 8)),
+  );
+  late final _text = _read();
+
+  Future<String> _read() async {
+    final bytes = <int>[];
+    await for (final chunk in _download) {
+      bytes.addAll(chunk.data.take(_limit - bytes.length));
+    }
+    if (bytes.contains(0))
+      throw const FormatException('This file contains binary data.');
+    return const Utf8Decoder(allowMalformed: true).convert(bytes);
   }
 
   @override
   void dispose() {
-    _name.dispose();
+    unawaited(_download.cancel());
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => MacosSheet(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: _text,
+    builder: (context, snapshot) {
+      final type = MacosTheme.of(context).typography;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.previous == null ? 'New folder' : 'Rename'),
-          const SizedBox(height: 8),
-          MacosTextField(
-            controller: _name,
-            autofocus: true,
-            onSubmitted: (_) => _save(),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              PushButton(
-                controlSize: ControlSize.regular,
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
+          Text('Preview', style: type.headline),
+          const SizedBox(height: 4),
+          if (snapshot.hasError)
+            SelectableText(
+              'Preview unavailable: ${snapshot.error}',
+              style: type.caption1,
+            )
+          else if (snapshot.data case final text?)
+            Container(
+              decoration: BoxDecoration(
+                color: launcherPanel,
+                border: Border.all(color: launcherBorder),
               ),
-              const SizedBox(width: 8),
-              PushButton(
-                controlSize: ControlSize.regular,
-                onPressed: _save,
-                child: const Text('Save'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(6),
+              child: SelectableText(
+                text.isEmpty
+                    ? 'Empty file'
+                    : text.split('\n').take(12).join('\n'),
+                style: type.caption2.copyWith(fontFamily: 'monospace'),
               ),
-            ],
-          ),
+            )
+          else
+            const Text('Loading preview…'),
+          if (widget.size > Int64(_limit) ||
+              (snapshot.data?.split('\n').length ?? 0) > 12)
+            Text('Showing the start of the file', style: type.caption2),
+          const SizedBox(height: 8),
         ],
-      ),
-    ),
+      );
+    },
   );
 }

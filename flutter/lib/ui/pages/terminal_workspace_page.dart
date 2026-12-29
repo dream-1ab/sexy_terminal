@@ -17,7 +17,6 @@ import 'package:grpc/grpc.dart' show CallOptions, GrpcError, StatusCode;
 import '../../window_navigator.dart';
 import '../../theme_presets.dart';
 import '../components/app_context_menu.dart';
-import '../components/terminal_theme_gallery.dart';
 import 'file_browser_pane.dart';
 import 'resource_monitor_pane.dart';
 import 'session_tools.dart';
@@ -126,61 +125,7 @@ class _TerminalWorkspacePageState extends ConsumerState<TerminalWorkspacePage> {
     }
   }
 
-  Future<void> _setSessionTheme(String panelId, {bool reset = false}) async {
-    final session = _sessions[panelId];
-    if (session == null || !_changingRun.add(panelId)) return;
-    final connection = widget.workspace.connection;
-    try {
-      TerminalThemePreset? preset;
-      if (!reset) {
-        preset = await showTerminalThemeGallery(
-          context,
-          presets: _appState.themePresets,
-          selectedPresetId:
-              _sessionTheme(session)?.id ?? _appState.globalThemeId,
-        );
-        if (preset == null || !mounted) return;
-      }
-      final listing = await connection.list();
-      final latest = listing.sessions
-          .where(
-            (entry) =>
-                entry.id == session.id &&
-                entry.session.workspace == session.session.workspace,
-          )
-          .firstOrNull;
-      if (latest == null)
-        throw StateError('The terminal session no longer exists.');
-      if (!mounted) return;
-      final metadata = _metadata(latest);
-      if (preset == null) {
-        metadata.remove('terminalTheme');
-      } else {
-        metadata['terminalTheme'] = preset.toJson();
-      }
-      final encoded = rpc.ProfileMetadata(json: jsonEncode(metadata));
-      await connection.client.updateSessionMetadata(
-        rpc.UpdateSessionMetadataRequest(
-          session: latest.session,
-          metadata: encoded,
-        ),
-        options: CallOptions(timeout: const Duration(seconds: 8)),
-      );
-      if (!mounted) return;
-      session.metadata = encoded;
-      _dockManager.updatePanel(_terminalPanel(session));
-      unawaited(_appState.refreshConnection(connection));
-      setState(() => _error = null);
-    } catch (error) {
-      appLog(AppLogTag.error, 'Could not save terminal theme: $error');
-      if (mounted)
-        setState(() => _error = 'Could not save terminal theme: $error');
-    } finally {
-      _changingRun.remove(panelId);
-    }
-  }
-
-  Future<void> _addTerminal() async {
+  Future<void> _addTerminal({String? groupId}) async {
     if (_creating) return;
     setState(() {
       _creating = true;
@@ -191,7 +136,11 @@ class _TerminalWorkspacePageState extends ConsumerState<TerminalWorkspacePage> {
       if (!mounted) return;
       session.running = true;
       _sessions[_panelId(session)] = session;
-      _dockManager.addPanel(_terminalPanel(session));
+      final panel = _terminalPanel(session);
+      _dockManager.addPanel(panel, targetGroupId: groupId);
+      if (!_dockManager.containsPanel(panel.id)) {
+        _dockManager.addPanel(panel);
+      }
       unawaited(_appState.refreshConnection(widget.workspace.connection));
     } catch (error) {
       appLog(AppLogTag.error, 'Could not create terminal: $error');
@@ -264,42 +213,6 @@ class _TerminalWorkspacePageState extends ConsumerState<TerminalWorkspacePage> {
     }
   }
 
-  Future<void> _renameTerminal(String panelId, rpc.SessionInfo session) async {
-    final name = await showMacosSheet<String>(
-      context: context,
-      builder: (_) => SessionNameSheet(initialName: session.session.name),
-    );
-    if (!mounted ||
-        name == null ||
-        name == session.session.name ||
-        !_changingRun.add(panelId)) {
-      return;
-    }
-    try {
-      final renamed = await widget.workspace.connection.client.renameSession(
-        rpc.RenameSessionRequest(session: session.session, newName: name),
-        options: CallOptions(timeout: const Duration(seconds: 10)),
-      );
-      if (!mounted) return;
-      _sessions[panelId] = renamed;
-      _dockManager.updatePanel(_terminalPanel(renamed));
-      unawaited(_appState.refreshConnection(widget.workspace.connection));
-      setState(() => _error = null);
-    } catch (error) {
-      appLog(AppLogTag.error, 'Could not rename terminal: $error');
-      if (mounted) {
-        setState(
-          () => _error =
-              error is GrpcError && error.code == StatusCode.unimplemented
-              ? 'Update and restart the daemon to rename terminals.'
-              : '$error',
-        );
-      }
-    } finally {
-      _changingRun.remove(panelId);
-    }
-  }
-
   Future<void> _deleteTerminal(String panelId) async {
     final session = _sessions[panelId];
     if (session == null || !_changingRun.add(panelId)) return;
@@ -336,40 +249,77 @@ class _TerminalWorkspacePageState extends ConsumerState<TerminalWorkspacePage> {
       globalPosition: globalPosition,
       actions: [
         AppContextMenuAction(
-          label: 'Rename',
-          onSelected: () => _renameTerminal(panelId, session),
+          label: 'Edit…',
+          icon: Icons.edit_outlined,
+          onSelected: () => _editTerminal(panelId, session),
         ),
         AppContextMenuAction(
-          label: 'Edit',
-          onSelected: () => editSessionProfile(
-            context,
-            widget.workspace.connection.client,
-            session.session,
-          ),
-        ),
-        AppContextMenuAction(
-          label: 'Color theme…',
-          onSelected: () => _setSessionTheme(panelId),
-        ),
-        if (_sessionTheme(session) != null)
-          AppContextMenuAction(
-            label: 'Use global theme',
-            onSelected: () => _setSessionTheme(panelId, reset: true),
-          ),
-        AppContextMenuAction(
-          label: 'Restart terminal',
+          label: session.running ? 'Restart terminal' : 'Start terminal',
+          icon: session.running ? Icons.refresh : Icons.play_arrow,
           onSelected: () => _changeRun(panelId, true),
         ),
         AppContextMenuAction(
           label: 'Stop terminal',
+          icon: Icons.stop_outlined,
+          enabled: session.running,
           onSelected: () => _changeRun(panelId, false),
         ),
         AppContextMenuAction(
-          label: 'Delete session',
-          onSelected: () => _deleteTerminal(panelId),
+          label: 'Delete session…',
+          icon: Icons.delete_outline,
+          destructive: true,
+          onSelected: () =>
+              _confirmDeleteTerminal(panelId, session.session.name),
         ),
       ],
     );
+  }
+
+  Future<void> _confirmDeleteTerminal(String panelId, String name) async {
+    final confirmed = await showMacosAlertDialog<bool>(
+      context: context,
+      builder: (context) => MacosAlertDialog(
+        appIcon: const MacosIcon(Icons.delete_outline, size: 36),
+        title: Text('Delete $name?'),
+        message: const Text(
+          'This stops the terminal and removes its saved session.',
+        ),
+        secondaryButton: PushButton(
+          controlSize: ControlSize.large,
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        primaryButton: PushButton(
+          controlSize: ControlSize.large,
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Delete'),
+        ),
+      ),
+    );
+    if (mounted && confirmed == true) await _deleteTerminal(panelId);
+  }
+
+  Future<void> _editTerminal(String panelId, rpc.SessionInfo session) async {
+    if (!_changingRun.add(panelId)) return;
+    try {
+      await editSessionProfile(
+        context,
+        widget.workspace.connection.client,
+        session,
+        presets: _appState.themePresets,
+        theme: _sessionTheme(session),
+        globalThemeId: _appState.globalThemeId,
+        appearance: _appState.globalAppearance,
+        onUpdated: (updated) {
+          if (!mounted) return;
+          _sessions[panelId] = updated;
+          _dockManager.updatePanel(_terminalPanel(updated));
+          unawaited(_appState.refreshConnection(widget.workspace.connection));
+        },
+      );
+    } finally {
+      _changingRun.remove(panelId);
+    }
   }
 
   DockPanel _welcomePanel() {
@@ -393,7 +343,7 @@ class _TerminalWorkspacePageState extends ConsumerState<TerminalWorkspacePage> {
     icon: Icons.monitor_heart_outlined,
     onClose: () => _dockManager.removePanel('resource-monitor'),
     builder: (_) =>
-        ResourceMonitorPane(client: widget.workspace.connection.monitor),
+        ResourceMonitorPane(monitoring: widget.workspace.connection.monitoring),
   );
 
   DockPanel _fileBrowserPanel() => DockPanel(
@@ -434,7 +384,9 @@ class _TerminalWorkspacePageState extends ConsumerState<TerminalWorkspacePage> {
                 dividerThickness: 8,
                 tabHeight: 34,
                 borderRadius: BorderRadius.circular(8),
-                tabShape: DockTabShape.pill,
+                tabShape: DockTabShape.rounded,
+                onAddTab: (groupId) =>
+                    unawaited(_addTerminal(groupId: groupId)),
                 tabPadding: const EdgeInsets.only(left: 14, top: 0, right: 14),
                 headerContentBuilder:
                     (

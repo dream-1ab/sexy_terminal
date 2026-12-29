@@ -1,11 +1,15 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../app_state.dart';
-import '../../terminal_appearance.dart';
-import '../components/terminal_theme_gallery.dart';
 import '../../daemon/connection.dart';
+import '../components/form_text_field.dart';
+import '../components/launcher_controls.dart';
+import '../../terminal_appearance.dart';
+import '../components/sectioned_dialog.dart';
+import '../components/terminal_theme_gallery.dart';
+import '../components/terminal_theme_preview.dart';
 import 'connection_list.dart';
 
 class LauncherPage extends StatefulWidget {
@@ -18,274 +22,234 @@ class LauncherPage extends StatefulWidget {
 }
 
 class _LauncherPageState extends State<LauncherPage> {
-  var _selectedIndex = 0;
+  bool _showOverview = true;
+  bool _compactRows = false;
 
-  static const _navigationBackground = Color.fromRGBO(43, 43, 43, 1);
-  static const _contentBackground = Color.fromRGBO(18, 19, 20, 1);
-
-  @override
-  Widget build(BuildContext context) {
-    return MacosWindow(
-      disableWallpaperTinting: true,
-      child: MacosScaffold(
-        backgroundColor: _contentBackground,
-        children: [
-          ContentArea(
-            builder: (context, scrollController) => Row(
-              children: [
-                SizedBox(
-                  width: 220,
-                  child: ColoredBox(
-                    color: _navigationBackground,
-                    child: SidebarItems(
-                      scrollController: scrollController,
-                      currentIndex: _selectedIndex,
-                      onChanged: (index) =>
-                          setState(() => _selectedIndex = index),
-                      items: const [
-                        SidebarItem(
-                          leading: Icon(Icons.workspaces_outlined),
-                          label: Text('Workspace Manager'),
-                        ),
-                        SidebarItem(
-                          leading: Icon(Icons.settings_outlined),
-                          label: Text('Settings'),
-                        ),
-                      ],
-                    ),
+  Future<void> _settings() async {
+    final state = context.read<AppState>();
+    final appearance = state.globalAppearance;
+    var themeId = state.globalThemeId;
+    var showOverview = _showOverview;
+    var compactRows = _compactRows;
+    final family = TextEditingController(text: appearance.fontFamily);
+    final size = TextEditingController(text: appearance.fontSize.toString());
+    String? error;
+    try {
+      final saved = await showSectionedDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => SectionedDialog(
+            title: 'Settings',
+            sections: [
+              DialogSection('Appearance', [
+                _AppearanceSetting(
+                  'Terminal font',
+                  FormTextField(
+                    controller: family,
+                    enabled: true,
+                    placeholder: 'Font family',
                   ),
                 ),
-                Expanded(
-                  child: ColoredBox(
-                    color: _contentBackground,
-                    child: IndexedStack(
-                      index: _selectedIndex,
-                      children: [
-                        ConnectionList(onOpen: widget.onOpenWorkspace),
-                        const _SettingsPage(),
-                      ],
-                    ),
+                _AppearanceSetting(
+                  'Font size',
+                  FormTextField(
+                    controller: size,
+                    enabled: true,
+                    placeholder: 'Font size in points',
                   ),
                 ),
-              ],
-            ),
+                const _AppearanceSetting('App theme', Text('Default Dark')),
+                const SizedBox(height: 12),
+                _TerminalPreview(
+                  appearance: appearance,
+                  family: family,
+                  size: size,
+                ),
+              ]),
+              DialogSection('Color theme', [
+                Text(
+                  state.themePresets
+                          .where((preset) => preset.id == themeId)
+                          .firstOrNull
+                          ?.name ??
+                      'Custom',
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: PushButton(
+                    controlSize: ControlSize.regular,
+                    onPressed: () async {
+                      final selected = await showTerminalThemeGallery(
+                        context,
+                        presets: state.themePresets,
+                        selectedPresetId: themeId,
+                      );
+                      if (selected != null && context.mounted) {
+                        update(() => themeId = selected.id);
+                      }
+                    },
+                    child: const Text('Choose terminal theme…'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _TerminalPreview(
+                  appearance: appearance.copyWith(
+                    theme: state.themePresets
+                        .where((preset) => preset.id == themeId)
+                        .firstOrNull
+                        ?.theme,
+                  ),
+                  family: family,
+                  size: size,
+                ),
+              ]),
+              DialogSection('Launcher', [
+                _LauncherToggle(
+                  label: 'Show system overview',
+                  value: showOverview,
+                  onChanged: (value) => update(() => showOverview = value),
+                ),
+                _LauncherToggle(
+                  label: 'Compact workspace rows',
+                  value: compactRows,
+                  onChanged: (value) => update(() => compactRows = value),
+                ),
+              ]),
+            ],
+            status: error == null ? null : Text(error!),
+            actions: [
+              PushButton(
+                controlSize: ControlSize.regular,
+                secondary: true,
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              PushButton(
+                controlSize: ControlSize.regular,
+                onPressed: () {
+                  final parsed = double.tryParse(size.text);
+                  if (parsed == null || !parsed.isFinite || parsed <= 0) {
+                    update(() => error = 'Enter a positive font size.');
+                    return;
+                  }
+                  Navigator.pop(context, true);
+                },
+                child: const Text('Save changes'),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        ),
+      );
+      if (saved != true || !mounted) return;
+      final fontFamily = family.text.trim();
+      final fontSize = double.parse(size.text);
+      setState(() {
+        _showOverview = showOverview;
+        _compactRows = compactRows;
+      });
+      if (themeId != state.globalThemeId) {
+        await state.selectGlobalTheme(themeId);
+      }
+      if (fontFamily != appearance.fontFamily ||
+          fontSize != appearance.fontSize) {
+        await state.updateGlobalAppearance(
+          state.globalAppearance.copyWith(
+            fontFamily: fontFamily.isEmpty ? 'monospace' : fontFamily,
+            fontSize: fontSize,
+          ),
+        );
+      }
+    } finally {
+      family.dispose();
+      size.dispose();
+    }
   }
-}
-
-class _SettingsPage extends StatelessWidget {
-  const _SettingsPage();
 
   @override
-  Widget build(BuildContext context) {
-    final appState = context.watch<AppState>();
-    return AnimatedBuilder(
-      animation: appState,
-      builder: (context, _) => ListView(
-        padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
-        children: [
-          Text('Settings', style: MacosTheme.of(context).typography.title2),
-          const SizedBox(height: 24),
-          Text('Appearance', style: MacosTheme.of(context).typography.headline),
-          const SizedBox(height: 12),
-          _GlobalThemeSetting(appState: appState),
-          _GlobalFontSetting(appState: appState),
-          const _SettingRow(
-            title: 'Theme',
-            value: 'Dark',
-            icon: Icons.dark_mode_outlined,
+  Widget build(BuildContext context) => MacosWindow(
+    disableWallpaperTinting: true,
+    child: MacosScaffold(
+      backgroundColor: launcherBackground,
+      children: [
+        ContentArea(
+          builder: (_, _) => ConnectionList(
+            onOpen: widget.onOpenWorkspace,
+            onSettings: _settings,
+            showOverview: _showOverview,
+            compactRows: _compactRows,
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GlobalFontSetting extends StatelessWidget {
-  const _GlobalFontSetting({required this.appState});
-
-  final AppState appState;
-
-  Future<void> _edit(BuildContext context) async {
-    final family = TextEditingController(
-      text: appState.globalAppearance.fontFamily,
-    );
-    final size = TextEditingController(
-      text: appState.globalAppearance.fontSize.toString(),
-    );
-    final result = await showMacosSheet<TerminalAppearanceProfile>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => _FontSettingsSheet(
-        family: family,
-        size: size,
-        appearance: appState.globalAppearance,
-      ),
-    );
-    family.dispose();
-    size.dispose();
-    if (result != null) await appState.updateGlobalAppearance(result);
-  }
-
-  @override
-  Widget build(BuildContext context) => _SettingRow(
-    title: 'Terminal font',
-    value:
-        '${appState.globalAppearance.fontFamily}, ${appState.globalAppearance.fontSize} pt',
-    icon: Icons.font_download_outlined,
-    action: () => _edit(context),
+        ),
+      ],
+    ),
   );
 }
 
-class _GlobalThemeSetting extends StatelessWidget {
-  const _GlobalThemeSetting({required this.appState});
-
-  final AppState appState;
-
-  @override
-  Widget build(BuildContext context) {
-    final preset = appState.themePresets
-        .where((item) => item.id == appState.globalThemeId)
-        .firstOrNull;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 13),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xff3d4148))),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.palette_outlined,
-            size: 18,
-            color: appState.globalTheme.foreground,
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Text('Terminal color theme')),
-          Text(preset?.name ?? 'Custom'),
-          const SizedBox(width: 12),
-          PushButton(
-            controlSize: ControlSize.regular,
-            onPressed: () async {
-              final selected = await showTerminalThemeGallery(
-                context,
-                presets: appState.themePresets,
-                selectedPresetId: appState.globalThemeId,
-              );
-              if (selected != null) {
-                await appState.selectGlobalTheme(selected.id);
-              }
-            },
-            child: const Text('Change…'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({
-    required this.title,
+class _LauncherToggle extends StatelessWidget {
+  const _LauncherToggle({
+    required this.label,
     required this.value,
-    required this.icon,
-    this.action,
+    required this.onChanged,
   });
 
-  final String title;
-  final String value;
-  final IconData icon;
-  final VoidCallback? action;
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 13),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xff3d4148))),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: const Color(0xffb8c0cc)),
-          const SizedBox(width: 12),
-          Expanded(child: Text(title)),
-          Text(value, style: const TextStyle(color: Color(0xffa9b0bb))),
-          if (action != null) ...[
-            const SizedBox(width: 12),
-            PushButton(
-              controlSize: ControlSize.regular,
-              onPressed: action,
-              child: const Text('Change…'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Row(
+      children: [
+        MacosCheckbox(value: value, onChanged: onChanged),
+        const SizedBox(width: 8),
+        Expanded(child: Text(label)),
+      ],
+    ),
+  );
 }
 
-class _FontSettingsSheet extends StatelessWidget {
-  const _FontSettingsSheet({
+class _AppearanceSetting extends StatelessWidget {
+  const _AppearanceSetting(this.label, this.control);
+
+  final String label;
+  final Widget control;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        Flexible(child: SizedBox(width: 180, child: control)),
+      ],
+    ),
+  );
+}
+
+class _TerminalPreview extends StatelessWidget {
+  const _TerminalPreview({
+    required this.appearance,
     required this.family,
     required this.size,
-    required this.appearance,
   });
 
-  final TextEditingController family;
-  final TextEditingController size;
   final TerminalAppearanceProfile appearance;
+  final TextEditingController family, size;
 
   @override
-  Widget build(BuildContext context) => MacosSheet(
-    child: SizedBox(
-      width: 440,
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Terminal font',
-              style: MacosTheme.of(context).typography.title2,
-            ),
-            const SizedBox(height: 16),
-            MacosTextField(controller: family, placeholder: 'Font family'),
-            MacosTextField(controller: size, placeholder: 'Font size'),
-            const SizedBox(height: 18),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PushButton(
-                  controlSize: ControlSize.regular,
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                const SizedBox(width: 8),
-                PushButton(
-                  controlSize: ControlSize.regular,
-                  onPressed: () {
-                    final parsed = double.tryParse(size.text);
-                    if (parsed == null || parsed <= 0) return;
-                    Navigator.pop(
-                      context,
-                      appearance.copyWith(
-                        fontFamily: family.text.trim().isEmpty
-                            ? 'monospace'
-                            : family.text.trim(),
-                        fontSize: parsed,
-                      ),
-                    );
-                  },
-                  child: const Text('Save'),
-                ),
-              ],
-            ),
-          ],
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([family, size]),
+    builder: (context, _) {
+      final parsed = double.tryParse(size.text);
+      return TerminalThemePreview(
+        appearance: appearance.copyWith(
+          fontFamily: family.text.trim(),
+          fontSize: parsed != null && parsed.isFinite
+              ? parsed.clamp(8, 28)
+              : appearance.fontSize,
         ),
-      ),
-    ),
+      );
+    },
   );
 }

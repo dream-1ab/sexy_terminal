@@ -9,9 +9,10 @@ import 'dock_tab_bar.dart';
 
 /// Renders a [DockGroup]: tab bar + active panel content + drop targets.
 class DockGroupView extends ConsumerStatefulWidget {
-  const DockGroupView({super.key, required this.group});
+  const DockGroupView({super.key, required this.group, this.maximizedPanelId});
 
   final DockGroup group;
+  final String? maximizedPanelId;
 
   @override
   ConsumerState<DockGroupView> createState() => _DockGroupViewState();
@@ -48,12 +49,14 @@ class _DockGroupViewState extends ConsumerState<DockGroupView> {
   Widget build(BuildContext context) {
     final theme = DockTheme.of(context);
     final group = widget.group;
-    final activeId = group.activePanel?.id;
+    final maximizedId = widget.maximizedPanelId;
+    final activeId = maximizedId ?? group.activePanel?.id;
     _openedPanels.retainAll(group.panels.map((panel) => panel.id));
     if (activeId != null) _openedPanels.add(activeId);
 
     return DragTarget<DockDragData>(
       onWillAcceptWithDetails: (details) {
+        if (maximizedId != null) return false;
         // Don't accept drops from the same group if it's the only panel
         // (can't split a single panel off from itself).
         if (details.data.sourceGroupId == group.id &&
@@ -78,11 +81,9 @@ class _DockGroupViewState extends ConsumerState<DockGroupView> {
           return;
         }
 
-        ref.read(dockManagerProvider.notifier).movePanel(
-              details.data.panelId,
-              group.id,
-              position,
-            );
+        ref
+            .read(dockManagerProvider.notifier)
+            .movePanel(details.data.panelId, group.id, position);
         setState(() {
           _dropPosition = null;
         });
@@ -109,31 +110,40 @@ class _DockGroupViewState extends ConsumerState<DockGroupView> {
                     children: [
                       SizedBox(
                         height: tabH,
-                        child: DockTabBar(group: group),
+                        child: maximizedId == null
+                            ? DockTabBar(group: group)
+                            : _MaximizedTabBar(
+                                panel: group.panels.firstWhere(
+                                  (panel) => panel.id == maximizedId,
+                                ),
+                              ),
                       ),
                       SizedBox(
                         height: contentH,
-                        child: ClipRRect(borderRadius: DockTheme.of(context).borderRadius, child: Container(
-                          color: theme.backgroundColor,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              for (final panel in group.panels)
-                                if (_openedPanels.contains(panel.id))
-                                  Offstage(
-                                    key: ValueKey(panel.id),
-                                    offstage: panel.id != activeId,
-                                    child: TickerMode(
-                                      enabled: panel.id == activeId,
-                                      child: ExcludeFocus(
-                                        excluding: panel.id != activeId,
-                                        child: panel.builder(context),
+                        child: ClipRRect(
+                          borderRadius: DockTheme.of(context).borderRadius,
+                          child: Container(
+                            color: theme.backgroundColor,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                for (final panel in group.panels)
+                                  if (_openedPanels.contains(panel.id))
+                                    Offstage(
+                                      key: ValueKey(panel.id),
+                                      offstage: panel.id != activeId,
+                                      child: TickerMode(
+                                        enabled: panel.id == activeId,
+                                        child: ExcludeFocus(
+                                          excluding: panel.id != activeId,
+                                          child: panel.builder(context),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),),
+                        ),
                       ),
                     ],
                   );
@@ -150,6 +160,55 @@ class _DockGroupViewState extends ConsumerState<DockGroupView> {
           ),
         );
       },
+    );
+  }
+}
+
+class _MaximizedTabBar extends ConsumerWidget {
+  const _MaximizedTabBar({required this.panel});
+
+  final DockPanel panel;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = DockTheme.of(context);
+    return ColoredBox(
+      color: theme.tabBarColor,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            if (panel.icon case final icon?) ...[
+              Icon(icon, size: 14, color: theme.activeTabTextColor),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: Text(
+                panel.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.activeTabTextColor,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.fullscreen_exit,
+                size: 18,
+                color: theme.tabTextColor,
+              ),
+              onPressed: () =>
+                  ref.read(dockManagerProvider.notifier).restoreFromMaximized(),
+              tooltip: 'Restore',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -44,8 +44,15 @@ class _DockTabBarState extends ConsumerState<DockTabBar> {
                 child: ListView.builder(
                   scrollDirection: Axis.horizontal,
                   clipBehavior: Clip.hardEdge,
-                  itemCount: group.panels.length,
+                  itemCount: group.panels.length + (theme.onAddTab == null ? 0 : 1),
                   itemBuilder: (context, index) {
+                    if (index == group.panels.length) {
+                      return IconButton(
+                        tooltip: 'New terminal tab',
+                        icon: Icon(Icons.add, size: 16, color: theme.tabTextColor),
+                        onPressed: () => theme.onAddTab?.call(group.id),
+                      );
+                    }
                     final panel = group.panels[index];
                     final isActive = index == group.activeIndex;
                     return _ReorderableDockTab(

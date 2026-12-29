@@ -75,6 +75,7 @@ dev_dependencies:
 flutter:
 
   assets:
+    - assets/app_icon_reference.png
     - assets/gogh_themes.json
     - assets/daemon-binaries/
 

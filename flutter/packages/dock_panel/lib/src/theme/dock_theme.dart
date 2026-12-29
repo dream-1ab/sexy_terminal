@@ -41,6 +41,7 @@ class DockThemeData {
       topRight: Radius.circular(4),
     ),
     this.headerContentBuilder,
+    this.onAddTab,
   });
 
   final Color backgroundColor;
@@ -60,6 +61,7 @@ class DockThemeData {
   final BorderRadius borderRadius;
   final BorderRadius tabBorderRadius;
   final DockHeaderContentBuilder? headerContentBuilder;
+  final ValueChanged<String>? onAddTab;
 
   /// A light theme preset.
   static const light = DockThemeData(
@@ -93,8 +95,10 @@ class DockThemeData {
     BorderRadius? borderRadius,
     BorderRadius? tabBorderRadius,
     DockHeaderContentBuilder? headerContentBuilder,
+    ValueChanged<String>? onAddTab,
   }) {
     return DockThemeData(
+      onAddTab: onAddTab ?? this.onAddTab,
       backgroundColor: backgroundColor ?? this.backgroundColor,
       tabBarColor: tabBarColor ?? this.tabBarColor,
       activeTabColor: activeTabColor ?? this.activeTabColor,

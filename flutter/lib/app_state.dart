@@ -15,7 +15,8 @@ import 'terminal_appearance.dart';
 import 'theme_presets.dart';
 
 class ConnectionGroup {
-  ConnectionGroup(this.profile);
+  ConnectionGroup(this.profile, {this.enabled = true});
+  bool enabled;
   final ConnectionProfile profile;
   DaemonConnection? connection;
   SessionList? listing;
@@ -27,9 +28,12 @@ class ConnectionGroup {
   DaemonIssue? daemonIssue;
   int listingVersion = 0;
 
-  bool get connected => connection != null && error == null && !loading;
+  bool get connected =>
+      enabled && connection != null && error == null && !loading;
 
-  String get statusLabel => loading
+  String get statusLabel => !enabled
+      ? 'Disabled'
+      : loading
       ? 'Connecting…'
       : connected
       ? 'Connected'
@@ -65,6 +69,7 @@ class AppState extends ChangeNotifier {
   File? _layoutFile;
   final _layouts = <String, Map<String, dynamic>>{};
   Future<void> _layoutWrite = Future.value();
+  Future<void> _connectionWrite = Future.value();
   bool _closing = false;
 
   List<TerminalThemePreset> get themePresets => _themeStore.presets;
@@ -98,6 +103,7 @@ class AppState extends ChangeNotifier {
         entries.map(
           (entry) => ConnectionGroup(
             ConnectionProfile.fromJson((entry as Map).cast<String, dynamic>()),
+            enabled: entry['enabled'] != false,
           ),
         ),
       );
@@ -133,12 +139,23 @@ class AppState extends ChangeNotifier {
     )) {
       throw ArgumentError('A connection already uses this label');
     }
+    if (replacing != null && !replacing.enabled) {
+      final updated = [...connections];
+      updated[updated.indexOf(replacing)] = ConnectionGroup(
+        profile,
+        enabled: false,
+      );
+      await _saveConnections(updated);
+      connections
+        ..clear()
+        ..addAll(updated);
+      notifyListeners();
+      return;
+    }
     final connection = DaemonConnection(profile);
-    final previous = replacing?.connection;
-    var stoppedForwards = false;
     try {
       final listing = await connection.connect(
-        startForwards: previous == null,
+        startForwards: false,
         onProgress: onProgress,
         confirmUpload: confirmUpload,
       );
@@ -157,32 +174,46 @@ class AppState extends ChangeNotifier {
       } else {
         updated[updated.indexOf(replacing)] = group;
       }
-      if (previous != null) {
-        stoppedForwards = true;
-        await previous.stopPortForwarding();
-        await connection.startPortForwarding();
-      }
       await _saveConnections(updated);
       connections
         ..clear()
         ..addAll(updated);
       if (replacing != null) await _disconnect(replacing);
       group.updates = _watch(group, connection);
+      unawaited(connection.startPortForwarding());
       notifyListeners();
     } catch (error) {
       await connection.close();
-      String? restoreError;
-      if (stoppedForwards) {
-        try {
-          await previous!.startPortForwarding();
-        } catch (failure) {
-          restoreError = 'Could not restore previous SSH forwards: $failure';
-        }
-      }
-      throw StateError(
-        [error.toString(), ?connection.relayError, ?restoreError].join('\n'),
-      );
+      throw StateError([error.toString(), ?connection.relayError].join('\n'));
     }
+  }
+
+  Future<void> setConnectionEnabled(ConnectionGroup group, bool enabled) async {
+    _ensureEditable(group);
+    if (group.enabled == enabled) return;
+    group.loading = true;
+    group.enabled = enabled;
+    notifyListeners();
+    try {
+      try {
+        await _saveConnections(connections);
+      } catch (_) {
+        group.enabled = !enabled;
+        rethrow;
+      }
+      if (!enabled) {
+        await _disconnect(group);
+        group.connection = null;
+        group.updates = null;
+        group.listing = null;
+        group.error = null;
+        group.daemonIssue = null;
+      }
+    } finally {
+      group.loading = false;
+      notifyListeners();
+    }
+    if (enabled) await refresh(group);
   }
 
   Future<void> removeConnection(ConnectionGroup group) async {
@@ -205,12 +236,19 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveConnections(List<ConnectionGroup> groups) async {
-    await _saved.parent.create(recursive: true);
-    final temporary = await File('${_saved.path}.tmp').writeAsString(
-      jsonEncode(groups.map((group) => group.profile.toJson()).toList()),
-    );
-    await temporary.rename(_saved.path);
+  Future<void> _saveConnections(List<ConnectionGroup> groups) {
+    final write = _connectionWrite.then((_) async {
+      await _saved.parent.create(recursive: true);
+      final temporary = await File('${_saved.path}.tmp').writeAsString(
+        jsonEncode([
+          for (final group in groups)
+            {...group.profile.toJson(), 'enabled': group.enabled},
+        ]),
+      );
+      await temporary.rename(_saved.path);
+    });
+    _connectionWrite = write.catchError((Object _) {});
+    return write;
   }
 
   Future<void> _disconnect(ConnectionGroup group) async {
@@ -225,7 +263,10 @@ class AppState extends ChangeNotifier {
     void Function(String) onProgress, {
     bool force = false,
   }) async {
-    if (group.loading || _closing || !connections.contains(group)) {
+    if (!group.enabled ||
+        group.loading ||
+        _closing ||
+        !connections.contains(group)) {
       throw StateError('Wait for the connection to finish updating.');
     }
     group.loading = true;
@@ -241,7 +282,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refresh(ConnectionGroup group) async {
-    if (group.loading || _closing || !connections.contains(group)) return;
+    if (!group.enabled ||
+        group.loading ||
+        _closing ||
+        !connections.contains(group))
+      return;
     group.statusRetry?.cancel();
     group.statusRetry = null;
     group.loading = true;
@@ -291,7 +336,10 @@ class AppState extends ChangeNotifier {
   }
 
   void _retryStatus(ConnectionGroup group) {
-    if (_closing || !connections.contains(group) || group.statusRetry != null)
+    if (!group.enabled ||
+        _closing ||
+        !connections.contains(group) ||
+        group.statusRetry != null)
       return;
     group.statusRetry = Timer(const Duration(seconds: 5), () {
       group.statusRetry = null;
@@ -305,7 +353,7 @@ class AppState extends ChangeNotifier {
   ) {
     void disconnected(String message) {
       group.updates = null;
-      if (_closing || !connections.contains(group)) return;
+      if (!group.enabled || _closing || !connections.contains(group)) return;
       group.error = message;
       notifyListeners();
     }

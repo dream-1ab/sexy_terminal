@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dock_panel/dock_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
@@ -6,7 +8,11 @@ import 'package:provider/provider.dart';
 import 'package:sexy_terminal/app_state.dart';
 import 'package:sexy_terminal/daemon/connection.dart';
 import 'package:sexy_terminal/ui/pages/terminal_workspace_page.dart';
+import 'package:sexy_terminal/ui/pages/launcher_page.dart';
+import 'package:sexy_terminal/ui/components/sectioned_dialog.dart';
+import 'package:sexy_terminal/ui/components/app_context_menu.dart';
 import 'package:sexy_terminal/window_app_shell.dart';
+import 'package:sexy_terminal/window_navigator.dart';
 
 void main() {
   testWidgets('switching dock tabs keeps opened pane state', (tester) async {
@@ -44,6 +50,59 @@ void main() {
     expect(hiddenField, findsNothing);
   });
 
+  testWidgets('maximizing a dock tab preserves both split panes', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: Scaffold(body: DockArea())),
+      ),
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(DockArea)),
+    );
+    final manager = container.read(dockManagerProvider.notifier);
+    const fileKey = ValueKey('file-browser-input');
+    const otherKey = ValueKey('other-pane-input');
+    manager.addPanel(
+      DockPanel(
+        id: 'files',
+        title: 'Files',
+        builder: (_) => const TextField(key: fileKey),
+      ),
+    );
+    await tester.pump();
+    final group = container.read(dockManagerProvider).root! as DockGroup;
+    manager.addPanel(
+      DockPanel(
+        id: 'other',
+        title: 'Other',
+        builder: (_) => const TextField(key: otherKey),
+      ),
+    );
+    manager.movePanel('other', group.id, DockPosition.right);
+    await tester.pump();
+
+    await tester.enterText(find.byKey(fileKey), '/projects/current');
+    await tester.enterText(find.byKey(otherKey), 'other pane state');
+    final restoredWidth = tester.getSize(find.byKey(fileKey)).width;
+
+    manager.maximizePanel('files');
+    await tester.pump();
+    expect(find.text('/projects/current'), findsOneWidget);
+    expect(find.byKey(otherKey), findsNothing);
+    expect(
+      tester.getSize(find.byKey(fileKey)).width,
+      greaterThan(restoredWidth),
+    );
+
+    await tester.tap(find.byTooltip('Restore'));
+    await tester.pump();
+    expect(find.text('/projects/current'), findsOneWidget);
+    expect(find.text('other pane state'), findsOneWidget);
+    expect(tester.getSize(find.byKey(fileKey)).width, restoredWidth);
+  });
+
   testWidgets('empty daemon workspace has docking and a new terminal action', (
     tester,
   ) async {
@@ -68,8 +127,116 @@ void main() {
     expect(find.byType(DockArea), findsOneWidget);
     expect(find.text('Welcome'), findsOneWidget);
     expect(find.text('+ New terminal'), findsNothing);
+    expect(find.byTooltip('New terminal tab'), findsOneWidget);
     expect(find.text('New terminal'), findsOneWidget);
     expect(find.text('Resource monitor'), findsOneWidget);
     expect(find.text('File browser'), findsOneWidget);
+  });
+
+  testWidgets(
+    'launcher shares dialog layout between settings and connections',
+    (tester) async {
+      final appState = AppState();
+      addTearDown(appState.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: appState,
+          child: SexyTerminalApp(home: LauncherPage(onOpenWorkspace: (_) {})),
+        ),
+      );
+
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SectionedDialog), findsOneWidget);
+      await tester.tap(find.text('Launcher'));
+      await tester.pumpAndSettle();
+      expect(find.text('Show system overview'), findsOneWidget);
+      await tester.tap(find.text('Appearance'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add connection'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SectionedDialog), findsOneWidget);
+      await tester.tap(find.text('Daemon'));
+      await tester.pumpAndSettle();
+      expect(find.text('Daemon executable path (optional)'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'disabled connection stays offline and is labeled in the launcher',
+    (tester) async {
+      final state = AppState();
+      addTearDown(state.dispose);
+      final group = ConnectionGroup(
+        const ConnectionProfile('Test Local', 'sexy_terminald'),
+        enabled: false,
+      );
+      state.connections.add(group);
+      await state.refresh(group);
+      expect(group.connection, isNull);
+      expect(group.loading, isFalse);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: state,
+          child: SexyTerminalApp(home: LauncherPage(onOpenWorkspace: (_) {})),
+        ),
+      );
+
+      expect(find.text('Connection is disabled'), findsOneWidget);
+      expect(find.text('+ New workspace'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Disabled'), findsOneWidget);
+
+      await tester.tap(find.byType(ContextMenuButton));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.text('Connection details…')).maxLines, 1);
+      expect(find.text('Delete connection…'), findsOneWidget);
+      await tester.tapAt(const Offset(12, 150));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit connection'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SectionedDialog), findsOneWidget);
+      expect(find.text('Connection enabled'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('launcher sidebar toggle stays in the native header row', (
+    tester,
+  ) async {
+    final state = AppState();
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: WindowHeaderInset(
+          height: 32,
+          child: SexyTerminalApp(home: LauncherPage(onOpenWorkspace: (_) {})),
+        ),
+      ),
+    );
+
+    final collapse = find.bySemanticsLabel('Collapse sidebar');
+    expect(tester.getCenter(collapse).dy, lessThan(32));
+    await tester.tap(collapse);
+    await tester.pumpAndSettle();
+
+    final expand = find.bySemanticsLabel('Expand sidebar');
+    expect(tester.getCenter(expand).dy, lessThan(32));
+    expect(
+      tester.getCenter(expand).dx,
+      Platform.isMacOS ? greaterThan(80) : lessThan(48),
+    );
   });
 }

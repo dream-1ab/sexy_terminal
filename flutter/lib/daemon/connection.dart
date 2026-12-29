@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../app_log.dart';
 import 'generated/filesystem.pbgrpc.dart';
 import 'generated/monitoring.pbgrpc.dart';
+import 'connection_monitor.dart';
 import 'generated/terminal.pbgrpc.dart';
 import 'daemon_binaries.dart';
 import 'ssh_setup.dart';
@@ -157,7 +158,11 @@ class DaemonConnection {
   late final TerminalDaemonClient client;
   late final FileSystemClient files = FileSystemClient(_channel!);
   late final SystemMonitorClient monitor = SystemMonitorClient(_channel!);
+  late final monitoring = ConnectionMonitor(
+    () => monitor.watch(MonitorRequest()),
+  );
   String? relayError;
+  String? forwardingError;
   DaemonStatus? reportedStatus;
   String? _localPath, _remotePath;
   late final SshSetup? _remoteSetup = profile.remote ? profile._sshSetup : null;
@@ -197,7 +202,8 @@ class DaemonConnection {
     onProgress?.call('Checking daemon readiness…');
     await checkCompatibility();
     final listing = await list();
-    if (startForwards) await startPortForwarding();
+    monitoring.start();
+    if (startForwards) unawaited(startPortForwarding());
     return listing;
   }
 
@@ -270,17 +276,18 @@ class DaemonConnection {
     _forwardingEnabled = true;
     _forwardingRetry?.cancel();
     _forwardingRetry = null;
-    if (_forwardingStart case final pending?) return pending;
+    if (_forwardingStart != null) return;
     if (_forwarding != null) return;
-    if (_forwardingStatus.value != PortForwardingStatus.retrying) {
-      _forwardingStatus.value = PortForwardingStatus.connecting;
-    }
+    _forwardingStatus.value = PortForwardingStatus.connecting;
     final pending = _forwardingStart = _launchPortForwarding();
     try {
       await pending;
-    } catch (_) {
-      _forwardingStatus.value = PortForwardingStatus.disconnected;
-      rethrow;
+    } catch (error) {
+      if (_forwardingEnabled && !_closed) {
+        forwardingError = '$error';
+        appLog(AppLogTag.error, 'SSH forwards ${profile.label}: $error');
+        _retryPortForwarding();
+      }
     } finally {
       _forwardingStart = null;
     }
@@ -291,12 +298,7 @@ class DaemonConnection {
     _forwardingStatus.value = PortForwardingStatus.retrying;
     _forwardingRetry = Timer(const Duration(seconds: 5), () async {
       _forwardingRetry = null;
-      try {
-        await startPortForwarding();
-      } catch (error) {
-        appLog(AppLogTag.error, 'SSH forwards ${profile.label}: $error');
-        _retryPortForwarding();
-      }
+      await startPortForwarding();
     });
   }
 
@@ -325,14 +327,16 @@ class DaemonConnection {
     }
     _forwarding = process;
     final ready = Completer<void>();
-    String? error;
-    process.stderr
+    final diagnostics = <String>[];
+    final stderrDone = process.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) {
-          error = line;
+          if (diagnostics.length == 20) diagnostics.removeAt(0);
+          diagnostics.add(line);
           appLog(AppLogTag.workspace, 'SSH forwards ${profile.label}: $line');
-        });
+        })
+        .asFuture<void>();
     process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
@@ -340,13 +344,17 @@ class DaemonConnection {
           if (line == readyLine && !ready.isCompleted) ready.complete();
         });
     unawaited(
-      process.exitCode.then((code) {
-        if (identical(_forwarding, process)) _forwarding = null;
+      process.exitCode.then((code) async {
+        await stderrDone;
+        final isCurrent = identical(_forwarding, process);
+        if (isCurrent) _forwarding = null;
+        final message = diagnostics.isEmpty
+            ? 'SSH forwarding exited ($code).'
+            : diagnostics.join('\n');
         if (!ready.isCompleted) {
-          ready.completeError(
-            StateError(error ?? 'SSH forwarding exited ($code).'),
-          );
-        } else {
+          ready.completeError(StateError(message));
+        } else if (isCurrent && _forwardingEnabled) {
+          forwardingError = message;
           appLog(
             AppLogTag.workspace,
             'SSH forwards ${profile.label} exited ($code)',
@@ -358,9 +366,10 @@ class DaemonConnection {
     try {
       await ready.future.timeout(const Duration(seconds: 10));
       if (identical(_forwarding, process) && _forwardingEnabled) {
+        forwardingError = null;
         _forwardingStatus.value = PortForwardingStatus.active;
+        appLog(AppLogTag.workspace, 'SSH forwards active for ${profile.label}');
       }
-      appLog(AppLogTag.workspace, 'SSH forwards active for ${profile.label}');
     } catch (_) {
       process.kill();
       await process.exitCode;
@@ -370,6 +379,7 @@ class DaemonConnection {
 
   Future<void> stopPortForwarding() async {
     _forwardingEnabled = false;
+    forwardingError = null;
     _forwardingStatus.value = PortForwardingStatus.disconnected;
     _forwardingRetry?.cancel();
     _forwardingRetry = null;
@@ -517,6 +527,7 @@ class DaemonConnection {
 
   Future<void> close() async {
     _closed = true;
+    await monitoring.close();
     await stopPortForwarding();
     await _listener?.close();
     for (final socket in _sockets) {

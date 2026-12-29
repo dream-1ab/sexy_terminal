@@ -9,11 +9,7 @@ import 'dock_divider.dart';
 
 /// The root widget that renders the entire dock layout tree.
 class DockArea extends ConsumerWidget {
-  const DockArea({
-    super.key,
-    this.theme,
-    this.emptyBuilder,
-  });
+  const DockArea({super.key, this.theme, this.emptyBuilder});
 
   /// Optional theme override.
   final DockThemeData? theme;
@@ -28,46 +24,46 @@ class DockArea extends ConsumerWidget {
 
     Widget child;
     if (layout.root == null) {
-      child = emptyBuilder?.call(context) ??
+      child =
+          emptyBuilder?.call(context) ??
           Center(
             child: Text(
               'No panels',
               style: TextStyle(color: themeData.tabTextColor),
             ),
           );
-    } else if (layout.isMaximized) {
-      // Maximized mode: show only the maximized panel.
-      final panel = ref
-          .read(dockManagerProvider.notifier)
-          .getPanel(layout.maximizedPanelId!);
-      if (panel != null) {
-        child = _MaximizedView(panel: panel);
-      } else {
-        child = _buildNode(context, layout.root!, ref);
-      }
     } else {
-      child = _buildNode(context, layout.root!, ref);
+      final root = layout.root!;
+      final requested = layout.maximizedPanelId;
+      final maximized = requested != null && _containsPanel(root, requested)
+          ? requested
+          : null;
+      child = _buildNode(root, maximized);
     }
 
-    return DockTheme(
-      data: themeData,
-      child: child,
-    );
-  }
-
-  Widget _buildNode(BuildContext context, DockNode node, WidgetRef ref) {
-    return switch (node) {
-      DockGroup() => DockGroupView(group: node),
-      DockSplit() => _DockSplitView(split: node),
-    };
+    return DockTheme(data: themeData, child: child);
   }
 }
 
+Widget _buildNode(DockNode node, String? maximizedPanelId) => switch (node) {
+  DockGroup() => DockGroupView(group: node, maximizedPanelId: maximizedPanelId),
+  DockSplit() => _DockSplitView(
+    split: node,
+    maximizedPanelId: maximizedPanelId,
+  ),
+};
+
+bool _containsPanel(DockNode node, String id) => switch (node) {
+  DockGroup() => node.panels.any((panel) => panel.id == id),
+  DockSplit() => node.children.any((child) => _containsPanel(child, id)),
+};
+
 /// Renders a split node with resizable dividers between children.
 class _DockSplitView extends ConsumerStatefulWidget {
-  const _DockSplitView({required this.split});
+  const _DockSplitView({required this.split, required this.maximizedPanelId});
 
   final DockSplit split;
+  final String? maximizedPanelId;
 
   @override
   ConsumerState<_DockSplitView> createState() => _DockSplitViewState();
@@ -111,7 +107,9 @@ class _DockSplitViewState extends ConsumerState<_DockSplitView> {
   }
 
   void _onDividerDragEnd() {
-    ref.read(dockManagerProvider.notifier).resizeSplit(widget.split.id, List.of(_flexes));
+    ref
+        .read(dockManagerProvider.notifier)
+        .resizeSplit(widget.split.id, List.of(_flexes));
   }
 
   @override
@@ -121,30 +119,49 @@ class _DockSplitViewState extends ConsumerState<_DockSplitView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final totalSize =
-            isHorizontal ? constraints.maxWidth : constraints.maxHeight;
+        final totalSize = isHorizontal
+            ? constraints.maxWidth
+            : constraints.maxHeight;
         final dividerTotal =
             theme.dividerThickness * (widget.split.children.length - 1);
         final availableSize = totalSize - dividerTotal;
 
+        final maximized = widget.maximizedPanelId;
         final children = <Widget>[];
         for (var i = 0; i < widget.split.children.length; i++) {
-          final childSize = availableSize * _flexes[i];
+          final node = widget.split.children[i];
+          final visible = maximized == null || _containsPanel(node, maximized);
+          final childSize = maximized != null && visible
+              ? totalSize
+              : (availableSize * _flexes[i]).clamp(0.0, totalSize);
           children.add(
-            SizedBox(
-              width: isHorizontal ? childSize : null,
-              height: isHorizontal ? null : childSize,
-              child: _buildChildNode(widget.split.children[i]),
+            Offstage(
+              key: ValueKey(node.id),
+              offstage: !visible,
+              child: TickerMode(
+                enabled: visible,
+                child: ExcludeFocus(
+                  excluding: !visible,
+                  child: SizedBox(
+                    width: isHorizontal ? childSize : null,
+                    height: isHorizontal ? null : childSize,
+                    child: _buildNode(node, visible ? maximized : null),
+                  ),
+                ),
+              ),
             ),
           );
           if (i < widget.split.children.length - 1) {
             children.add(
-              DockDivider(
-                axis: widget.split.axis,
-                thickness: theme.dividerThickness,
-                color: theme.dividerColor,
-                onDrag: (delta) => _onDividerDrag(i, delta, totalSize),
-                onDragEnd: _onDividerDragEnd,
+              Offstage(
+                offstage: maximized != null,
+                child: DockDivider(
+                  axis: widget.split.axis,
+                  thickness: theme.dividerThickness,
+                  color: theme.dividerColor,
+                  onDrag: (delta) => _onDividerDrag(i, delta, totalSize),
+                  onDragEnd: _onDividerDragEnd,
+                ),
               ),
             );
           }
@@ -154,81 +171,6 @@ class _DockSplitViewState extends ConsumerState<_DockSplitView> {
             ? Row(children: children)
             : Column(children: children);
       },
-    );
-  }
-
-  Widget _buildChildNode(DockNode node) {
-    return switch (node) {
-      DockGroup() => DockGroupView(group: node),
-      DockSplit() => _DockSplitView(split: node),
-    };
-  }
-}
-
-/// Fullscreen view for a maximized panel with a restore button.
-class _MaximizedView extends ConsumerWidget {
-  const _MaximizedView({required this.panel});
-
-  final DockPanel panel;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = DockTheme.of(context);
-
-    return Column(
-      children: [
-        // Minimal title bar with restore button.
-        Container(
-          height: theme.tabHeight,
-          color: theme.tabBarColor,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              if (panel.icon != null) ...[
-                Icon(panel.icon, size: 14, color: theme.activeTabTextColor),
-                const SizedBox(width: 8),
-              ],
-              Text(
-                panel.title,
-                style: TextStyle(
-                  color: theme.activeTabTextColor,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const Spacer(),
-              _RestoreButton(
-                panelId: panel.id,
-                color: theme.tabTextColor,
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: panel.builder(context),
-        ),
-      ],
-    );
-  }
-}
-
-class _RestoreButton extends ConsumerWidget {
-  const _RestoreButton({required this.panelId, required this.color});
-
-  final String panelId;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return IconButton(
-      icon: Icon(Icons.fullscreen_exit, size: 18, color: color),
-      onPressed: () {
-        ref.read(dockManagerProvider.notifier).restoreFromMaximized();
-      },
-      tooltip: 'Restore',
-      splashRadius: 14,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
     );
   }
 }
