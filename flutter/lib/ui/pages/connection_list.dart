@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../../app_state.dart';
 import '../../window_navigator.dart';
+import '../../daemon/workspace_actions.dart';
 import '../../daemon/connection.dart';
 import '../../daemon/ssh_setup.dart';
 import '../components/app_context_menu.dart';
@@ -16,6 +17,7 @@ import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
 import '../components/form_text_field.dart';
 import '../components/sectioned_dialog.dart';
 import 'connection_details.dart';
+import 'mobile_access_dialog.dart';
 import 'file_browser_pane.dart';
 import 'resource_monitor_pane.dart';
 import '../components/launcher_system_overview.dart';
@@ -312,6 +314,11 @@ class _ConnectionListState extends State<ConnectionList> {
                 globalPosition: position,
                 actions: [
                   AppContextMenuAction(
+                    label: 'Export to other device…',
+                    icon: CupertinoIcons.device_phone_portrait,
+                    onSelected: () => showMobileAccess(context, group.profile),
+                  ),
+                  AppContextMenuAction(
                     label: 'Connection details…',
                     icon: CupertinoIcons.info_circle,
                     onSelected: () => showConnectionDetails(context, group),
@@ -400,6 +407,14 @@ class _ConnectionListState extends State<ConnectionList> {
                   'File Manager',
                   CupertinoIcons.folder,
                   FileBrowserPane(client: connection.files),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _launcherActionTile(
+                  'Mobile Access',
+                  CupertinoIcons.device_phone_portrait,
+                  () => showMobileAccess(context, group.profile),
                 ),
               ),
             ],
@@ -522,6 +537,23 @@ class _ConnectionListState extends State<ConnectionList> {
     String title,
     IconData icon,
     Widget pane,
+  ) => _launcherActionTile(
+    title,
+    icon,
+    () => showMacosSheet<void>(
+      context: context,
+      builder: (_) => SectionedDialog(
+        title: title,
+        sections: [DialogSection(title, [], body: pane)],
+        actions: const [],
+      ),
+    ),
+  );
+
+  Widget _launcherActionTile(
+    String title,
+    IconData icon,
+    VoidCallback onPressed,
   ) => DecoratedBox(
     decoration: BoxDecoration(
       color: launcherPanel,
@@ -529,18 +561,7 @@ class _ConnectionListState extends State<ConnectionList> {
       borderRadius: BorderRadius.circular(5),
     ),
     child: Center(
-      child: LauncherLink(
-        title,
-        icon: icon,
-        onPressed: () => showMacosSheet<void>(
-          context: context,
-          builder: (_) => SectionedDialog(
-            title: title,
-            sections: [DialogSection(title, [], body: pane)],
-            actions: const [],
-          ),
-        ),
-      ),
+      child: LauncherLink(title, icon: icon, onPressed: onPressed),
     ),
   );
 
@@ -767,7 +788,7 @@ class _ConnectionListState extends State<ConnectionList> {
             options: options,
           );
         } else if (duplicate) {
-          await _duplicateWorkspace(group, workspace, result, options);
+          await duplicateWorkspace(group, workspace, result, options);
         } else {
           await client.renameWorkspace(
             rpc.RenameWorkspaceRequest(name: workspace.name, newName: result),
@@ -789,65 +810,6 @@ class _ConnectionListState extends State<ConnectionList> {
     } finally {
       _busy.remove(group);
       if (mounted) setState(() {});
-    }
-  }
-
-  Future<void> _duplicateWorkspace(
-    ConnectionGroup group,
-    DaemonWorkspace source,
-    String name,
-    CallOptions options,
-  ) async {
-    final client = source.connection.client;
-    final profiles = await Future.wait([
-      for (final session in source.sessions)
-        client.getSessionProfile(session.session, options: options),
-    ]);
-    final target = rpc.WorkspaceRef(name: name);
-    await client.createWorkspace(target, options: options);
-    try {
-      final metadata = group.listing?.workspaceMetadata[source.name];
-      if (metadata != null) {
-        await client.updateWorkspaceMetadata(
-          rpc.UpdateWorkspaceMetadataRequest(
-            workspace: target,
-            metadata: metadata,
-          ),
-          options: options,
-        );
-      }
-      for (final (index, profile) in profiles.indexed) {
-        final original = source.sessions[index];
-        final session = rpc.SessionRef(
-          workspace: name,
-          name: original.session.name,
-        );
-        await client.create(
-          rpc.CreateSession(session: session),
-          options: options,
-        );
-        await client.stopSession(session, options: options);
-        profile.session = session;
-        await client.updateSessionProfile(profile, options: options);
-        if (original.hasMetadata()) {
-          await client.updateSessionMetadata(
-            rpc.UpdateSessionMetadataRequest(
-              session: session,
-              metadata: original.metadata,
-            ),
-            options: options,
-          );
-        }
-      }
-    } catch (error) {
-      try {
-        await client.deleteWorkspace(target, options: options);
-      } catch (cleanup) {
-        throw StateError(
-          'Copy failed: $error\nCould not remove the incomplete copy: $cleanup',
-        );
-      }
-      rethrow;
     }
   }
 
@@ -1154,6 +1116,12 @@ class _ConnectionListState extends State<ConnectionList> {
                       const Text('SSH compression'),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Windows remote hosts are experimental. Daemon startup and '
+                    'connectivity may be unreliable.',
+                    style: MacosTheme.of(context).typography.caption1,
+                  ),
                 ],
               ]),
               if (remote)
@@ -1170,7 +1138,7 @@ class _ConnectionListState extends State<ConnectionList> {
               if (remote)
                 DialogSection('Port forwarding', [
                   Text(
-                    'Local -L listens on this Mac and connects to the SSH host. Remote -R listens on the SSH host and connects back to this Mac.',
+                    'Local -L listens on this Mac and connects to the SSH host. Remote -R listens on the SSH host and connects back to this Mac. SOCKS5 -D listens on this Mac and proxies TCP connections through SSH.',
                     style: MacosTheme.of(context).typography.caption1,
                   ),
                   const SizedBox(height: 6),
@@ -1182,7 +1150,7 @@ class _ConnectionListState extends State<ConnectionList> {
                         rule: rule,
                         enabled: progress == null,
                         onDirectionChanged: (value) => setState(() {
-                          forwards[index].remote = value;
+                          forwards[index].mode = value;
                         }),
                         onRemove: () => setState(
                           () => removedForwards.add(forwards.removeAt(index)),
@@ -1487,7 +1455,7 @@ class _ForwardEditor extends StatelessWidget {
   });
   final _ForwardFields rule;
   final bool enabled;
-  final ValueChanged<bool> onDirectionChanged;
+  final ValueChanged<String> onDirectionChanged;
   final VoidCallback onRemove;
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -1515,32 +1483,35 @@ class _ForwardEditor extends StatelessWidget {
               enabled: enabled,
             ),
           ),
-          MacosPopupButton<bool>(
-            value: rule.remote,
+          MacosPopupButton<String>(
+            value: rule.mode,
             items: const [
-              MacosPopupMenuItem(value: false, child: Text('Local -L →')),
-              MacosPopupMenuItem(value: true, child: Text('Remote -R ←')),
+              MacosPopupMenuItem(value: 'local', child: Text('Local -L →')),
+              MacosPopupMenuItem(value: 'remote', child: Text('Remote -R ←')),
+              MacosPopupMenuItem(value: 'dynamic', child: Text('SOCKS5 -D')),
             ],
             onChanged: enabled
-                ? (value) => onDirectionChanged(value ?? false)
+                ? (value) => onDirectionChanged(value ?? rule.mode)
                 : null,
           ),
-          Expanded(
-            child: FormTextField(
-              controller: rule.rightHost,
-              placeholder: rule.remote ? 'Local host' : 'Remote host',
-              enabled: enabled,
+          if (rule.mode != 'dynamic') ...[
+            Expanded(
+              child: FormTextField(
+                controller: rule.rightHost,
+                placeholder: rule.remote ? 'Local host' : 'Remote host',
+                enabled: enabled,
+              ),
             ),
-          ),
-          const SizedBox(width: 4),
-          SizedBox(
-            width: 58,
-            child: FormTextField(
-              controller: rule.rightPort,
-              placeholder: 'Port',
-              enabled: enabled,
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 58,
+              child: FormTextField(
+                controller: rule.rightPort,
+                placeholder: 'Port',
+                enabled: enabled,
+              ),
             ),
-          ),
+          ],
           MacosIconButton(
             icon: const MacosIcon(CupertinoIcons.xmark_circle, size: 16),
             onPressed: enabled ? onRemove : null,
@@ -1553,17 +1524,30 @@ class _ForwardEditor extends StatelessWidget {
 
 class _ForwardFields {
   _ForwardFields([SshForward? rule])
-    : remote = rule?.remote ?? false,
+    : mode = rule?.dynamicProxy == true
+          ? 'dynamic'
+          : rule?.remote == true
+          ? 'remote'
+          : 'local',
       leftHost = TextEditingController(text: '127.0.0.1'),
       leftPort = TextEditingController(text: rule?.listenPort.toString()),
       rightHost = TextEditingController(text: rule?.host ?? '127.0.0.1'),
       rightPort = TextEditingController(text: rule?.port.toString());
 
-  bool remote;
+  String mode;
+  bool get remote => mode == 'remote';
   final TextEditingController leftHost, leftPort, rightHost, rightPort;
 
   SshForward toRule() {
     final listenPort = int.tryParse(leftPort.text.trim());
+    if (mode == 'dynamic') {
+      if (listenPort == null || listenPort < 1 || listenPort > 65535) {
+        throw const FormatException(
+          'Enter a SOCKS5 listen port from 1 to 65535.',
+        );
+      }
+      return SshForward.dynamic(listenPort);
+    }
     final destinationPort = int.tryParse(rightPort.text.trim());
     var destination = rightHost.text.trim();
     if (destination.startsWith('[') && destination.endsWith(']')) {

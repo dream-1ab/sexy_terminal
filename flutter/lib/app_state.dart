@@ -17,7 +17,8 @@ import 'theme_presets.dart';
 class ConnectionGroup {
   ConnectionGroup(this.profile, {this.enabled = true});
   bool enabled;
-  final ConnectionProfile profile;
+  ConnectionProfile profile;
+  bool daemonStopped = false;
   DaemonConnection? connection;
   SessionList? listing;
   DaemonStatus? lastDaemonStatus;
@@ -29,12 +30,18 @@ class ConnectionGroup {
   int listingVersion = 0;
 
   bool get connected =>
-      enabled && connection != null && error == null && !loading;
+      enabled &&
+      !daemonStopped &&
+      connection != null &&
+      error == null &&
+      !loading;
 
   String get statusLabel => !enabled
       ? 'Disabled'
       : loading
       ? 'Connecting…'
+      : daemonStopped
+      ? 'Daemon stopped'
       : connected
       ? 'Connected'
       : 'Disconnected';
@@ -62,6 +69,19 @@ class ConnectionGroup {
 }
 
 class AppState extends ChangeNotifier {
+  AppState({
+    this.includeLocal = true,
+    this.connectionFactory,
+    this.themeAsset = 'assets/gogh_themes.json',
+  });
+
+  final bool includeLocal;
+  final DaemonConnection Function(ConnectionProfile)? connectionFactory;
+  final String themeAsset;
+
+  DaemonConnection _connection(ConnectionProfile profile) =>
+      connectionFactory?.call(profile) ?? DaemonConnection(profile);
+
   final _themeStore = ThemePresetStore.instance;
   final connections = <ConnectionGroup>[];
   final activatedWorkspaceIds = <String>[];
@@ -79,7 +99,7 @@ class AppState extends ChangeNotifier {
   String get globalThemeId => _themeStore.globalThemeId;
 
   Future<void> initialize() async {
-    await _themeStore.initialize();
+    await _themeStore.initialize(asset: themeAsset);
     final directory = await getApplicationSupportDirectory();
     _saved = File('${directory.path}/daemon_connections.json');
     final layoutFile = _layoutFile = File(
@@ -104,11 +124,11 @@ class AppState extends ChangeNotifier {
           (entry) => ConnectionGroup(
             ConnectionProfile.fromJson((entry as Map).cast<String, dynamic>()),
             enabled: entry['enabled'] != false,
-          ),
+          )..daemonStopped = entry['daemonStopped'] == true,
         ),
       );
     }
-    if (!connections.any((group) => !group.profile.remote)) {
+    if (includeLocal && !connections.any((group) => !group.profile.remote)) {
       var label = 'Localhost';
       for (
         var suffix = 2;
@@ -139,12 +159,12 @@ class AppState extends ChangeNotifier {
     )) {
       throw ArgumentError('A connection already uses this label');
     }
-    if (replacing != null && !replacing.enabled) {
+    if (replacing != null && (!replacing.enabled || replacing.daemonStopped)) {
       final updated = [...connections];
       updated[updated.indexOf(replacing)] = ConnectionGroup(
         profile,
-        enabled: false,
-      );
+        enabled: replacing.enabled,
+      )..daemonStopped = replacing.daemonStopped;
       await _saveConnections(updated);
       connections
         ..clear()
@@ -152,7 +172,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final connection = DaemonConnection(profile);
+    final connection = _connection(profile);
     try {
       final listing = await connection.connect(
         startForwards: false,
@@ -242,7 +262,11 @@ class AppState extends ChangeNotifier {
       final temporary = await File('${_saved.path}.tmp').writeAsString(
         jsonEncode([
           for (final group in groups)
-            {...group.profile.toJson(), 'enabled': group.enabled},
+            {
+              ...group.profile.toJson(),
+              'enabled': group.enabled,
+              if (group.daemonStopped) 'daemonStopped': true,
+            },
         ]),
       );
       await temporary.rename(_saved.path);
@@ -258,12 +282,100 @@ class AppState extends ChangeNotifier {
     await group.connection?.close();
   }
 
+  Future<void> testSshConnection(ConnectionProfile profile) async {
+    final transporter = _connection(profile).sshTransporter;
+    if (transporter == null) throw StateError('SSH transport unavailable.');
+    try {
+      await transporter.connect();
+    } finally {
+      await transporter.close();
+    }
+  }
+
+  Future<void> saveDaemonCommand(ConnectionGroup group, String command) async {
+    _ensureEditable(group);
+    final previous = group.profile;
+    group.loading = true;
+    notifyListeners();
+    try {
+      group.profile = ConnectionProfile.fromJson({
+        ...previous.toJson(),
+        'executable': command,
+      });
+      await _saveConnections(connections);
+    } catch (_) {
+      group.profile = previous;
+      rethrow;
+    } finally {
+      group.loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopDaemon(ConnectionGroup group) async {
+    _ensureEditable(group);
+    final path = group.lastDaemonStatus?.executable;
+    final profile = group.profile;
+    if (!profile.remote || !group.connected) {
+      throw StateError('Connect to the remote daemon before stopping it.');
+    }
+    group.loading = true;
+    group.daemonStopped = true;
+    group.statusRetry?.cancel();
+    group.statusRetry = null;
+    notifyListeners();
+    final setup = SshSetup(
+      profile.sshTarget,
+      profile.port,
+      compress: profile.compressSsh,
+      transporter: connectionFactory?.call(profile).sshTransporter,
+    );
+    try {
+      await _saveConnections(connections);
+      await setup.stopDaemon(
+        path == null || path.isEmpty ? profile.executable : path,
+      );
+    } catch (_) {
+      group.daemonStopped = false;
+      await _saveConnections(connections);
+      rethrow;
+    } finally {
+      try {
+        await setup.transporter.close();
+        if (group.daemonStopped) {
+          await _disconnect(group);
+          group.connection = null;
+          group.updates = null;
+          group.listing = null;
+          group.error = null;
+        }
+      } finally {
+        group.loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> startDaemon(ConnectionGroup group) async {
+    _ensureEditable(group);
+    if (!group.enabled || !group.daemonStopped) return;
+    group.daemonStopped = false;
+    try {
+      await _saveConnections(connections);
+    } catch (_) {
+      group.daemonStopped = true;
+      rethrow;
+    }
+    await refresh(group);
+  }
+
   Future<void> restartDaemon(
     ConnectionGroup group,
     void Function(String) onProgress, {
     bool force = false,
   }) async {
     if (!group.enabled ||
+        group.daemonStopped ||
         group.loading ||
         _closing ||
         !connections.contains(group)) {
@@ -274,7 +386,11 @@ class AppState extends ChangeNotifier {
     try {
       await group.updates?.cancel();
       group.updates = null;
-      await group.profile.restartDaemon(onProgress, force: force);
+      await group.profile.restartDaemon(
+        onProgress,
+        force: force,
+        transporter: connectionFactory?.call(group.profile).sshTransporter,
+      );
     } finally {
       group.loading = false;
       await refresh(group);
@@ -283,6 +399,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> refresh(ConnectionGroup group) async {
     if (!group.enabled ||
+        group.daemonStopped ||
         group.loading ||
         _closing ||
         !connections.contains(group))
@@ -294,7 +411,7 @@ class AppState extends ChangeNotifier {
     group.error = null;
     group.daemonIssue = null;
     notifyListeners();
-    final connection = group.connection ?? DaemonConnection(group.profile);
+    final connection = group.connection ?? _connection(group.profile);
     try {
       if (group.connection != null && recovering) {
         await connection.recoverDaemon();
@@ -337,6 +454,7 @@ class AppState extends ChangeNotifier {
 
   void _retryStatus(ConnectionGroup group) {
     if (!group.enabled ||
+        group.daemonStopped ||
         _closing ||
         !connections.contains(group) ||
         group.statusRetry != null)
@@ -353,7 +471,11 @@ class AppState extends ChangeNotifier {
   ) {
     void disconnected(String message) {
       group.updates = null;
-      if (!group.enabled || _closing || !connections.contains(group)) return;
+      if (!group.enabled ||
+          group.daemonStopped ||
+          _closing ||
+          !connections.contains(group))
+        return;
       group.error = message;
       notifyListeners();
     }

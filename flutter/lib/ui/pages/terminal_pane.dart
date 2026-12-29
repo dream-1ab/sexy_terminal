@@ -25,7 +25,16 @@ class TerminalPane extends StatefulWidget {
     this.initiallyRunning = true,
     this.themePreset,
     this.onRunningChanged,
+    this.mobile = false,
+    this.controls,
   });
+  final bool mobile;
+  final Widget Function(
+    BuildContext,
+    void Function(rpc.AttachRequest),
+    VoidCallback,
+  )?
+  controls;
   final DaemonConnection connection;
   final rpc.SessionRef session;
   final bool initiallyRunning;
@@ -540,14 +549,16 @@ class _TerminalPaneState extends State<TerminalPane>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final appearance = context.watch<AppState>().globalAppearance.copyWith(
+    final globalAppearance = context.watch<AppState>().globalAppearance;
+    final appearance = globalAppearance.copyWith(
       theme: widget.themePreset?.theme,
+      fontSize: widget.mobile ? globalAppearance.mobileFontSize : null,
     );
     final cell = TerminalCanvas.measureCell(appearance);
     Widget content = CustomTextEdit(
       key: _textInput,
       focusNode: _focus,
-      autofocus: true,
+      autofocus: !widget.mobile,
       readOnly: _status != null,
       keyboardAppearance: Brightness.dark,
       onInsert: (text) {
@@ -561,7 +572,12 @@ class _TerminalPaneState extends State<TerminalPane>
       onComposing: (text) {
         if (_composingText != text) setState(() => _composingText = text);
       },
-      onDelete: () {},
+      deleteDetection: widget.mobile,
+      onDelete: () {
+        if (widget.mobile && _status == null) {
+          _send(rpc.AttachRequest(key: rpc.Key(kind: rpc.Key_Kind.BACKSPACE)));
+        }
+      },
       onAction: (action) {
         if (_status == null &&
             (action == TextInputAction.newline ||
@@ -572,7 +588,10 @@ class _TerminalPaneState extends State<TerminalPane>
       onKeyEvent: _key,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _focus.requestFocus,
+        onTap: () {
+          _focus.requestFocus();
+          if (widget.mobile) _textInput.currentState?.requestKeyboard();
+        },
         child: ColoredBox(
           color: appearance.theme.background,
           child: Padding(
@@ -774,7 +793,16 @@ class _TerminalPaneState extends State<TerminalPane>
         child: content,
       );
     }
-    return content;
+    final controls = widget.controls;
+    if (controls == null) return content;
+    return Column(
+      children: [
+        Expanded(child: content),
+        controls(context, (request) {
+          if (_status == null) _send(request);
+        }, () => _textInput.currentState?.requestKeyboard()),
+      ],
+    );
   }
 
   @override

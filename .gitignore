@@ -19,3 +19,9 @@ flutter/macos/Pods/
 # Local release binaries (uploaded separately to GitHub releases)
 prebuild_binaries/
 flutter/assets/daemon-binaries/sexy_terminald-*
+
+flutter_mobile/.dart_tool/
+flutter_mobile/build/
+mobile_ssh/target/
+
+flutter_mobile/android/app/src/main/jniLibs/

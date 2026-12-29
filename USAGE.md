@@ -1,5 +1,9 @@
 # Usage
 
+## SSH connections
+
+Windows remote hosts are experimental. SSH authentication and daemon upload can succeed while the daemon still fails to start in the background or answer requests.
+
 ## Workspace profiles
 
 A workspace profile is a named configuration for one project or workflow. It stores the dock layout and the terminal sessions that should be opened when the profile starts.

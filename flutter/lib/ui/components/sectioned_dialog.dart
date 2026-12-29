@@ -38,6 +38,7 @@ class SectionedDialog extends StatefulWidget {
     required this.sections,
     required this.actions,
     this.leadingAction,
+    this.sidebar,
     this.status,
     this.canClose = true,
   }) : assert(sections.length > 0);
@@ -46,6 +47,7 @@ class SectionedDialog extends StatefulWidget {
   final List<DialogSection> sections;
   final List<Widget> actions;
   final Widget? leadingAction;
+  final Widget? sidebar;
   final Widget? status;
   final bool canClose;
 
@@ -108,24 +110,27 @@ class _SectionedDialogState extends State<SectionedDialog> {
                 Expanded(
                   child: Row(
                     children: [
-                      if (widget.sections.length > 1) ...[
+                      if (widget.sidebar != null ||
+                          widget.sections.length > 1) ...[
                         SizedBox(
-                          width: 152,
+                          width: widget.sidebar == null ? 152 : 184,
                           child: ColoredBox(
                             color: launcherSidebar,
-                            child: ListView(
-                              padding: const EdgeInsets.all(6),
-                              children: [
-                                for (final (index, section)
-                                    in widget.sections.indexed)
-                                  LauncherNavigationRow(
-                                    label: section.label,
-                                    selected: index == _selected,
-                                    onPressed: () =>
-                                        setState(() => _selected = index),
-                                  ),
-                              ],
-                            ),
+                            child:
+                                widget.sidebar ??
+                                ListView(
+                                  padding: const EdgeInsets.all(6),
+                                  children: [
+                                    for (final (index, section)
+                                        in widget.sections.indexed)
+                                      LauncherNavigationRow(
+                                        label: section.label,
+                                        selected: index == _selected,
+                                        onPressed: () =>
+                                            setState(() => _selected = index),
+                                      ),
+                                  ],
+                                ),
                           ),
                         ),
                         ColoredBox(

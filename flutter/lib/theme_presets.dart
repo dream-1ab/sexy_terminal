@@ -69,11 +69,9 @@ class ThemePresetStore extends ChangeNotifier {
   String globalThemeId = 'user:htop';
   var _initialized = false;
 
-  Future<void> initialize() async {
+  Future<void> initialize({String asset = 'assets/gogh_themes.json'}) async {
     if (_initialized) return;
-    final bundled = jsonDecode(
-      await rootBundle.loadString('assets/gogh_themes.json'),
-    ) as List;
+    final bundled = jsonDecode(await rootBundle.loadString(asset)) as List;
     final loaded = <TerminalThemePreset>[
       TerminalThemePreset(
         id: 'user:htop',

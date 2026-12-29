@@ -16,7 +16,7 @@ class LauncherSystemOverview extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: monitoring,
     builder: (context, _) {
-      final samples = monitoring.recent(limit: 30);
+      final series = overviewUsage(monitoring);
       return Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: DecoratedBox(
@@ -31,10 +31,7 @@ class LauncherSystemOverview extends StatelessWidget {
                 label: 'CPU',
                 icon: Icons.memory,
                 color: const Color(0xff76abef),
-                values: [
-                  for (final sample in samples)
-                    sample.hasCpu() ? sample.cpu.usagePercent : null,
-                ],
+                values: series.cpu,
               ),
               const ColoredBox(
                 color: launcherBorder,
@@ -44,14 +41,7 @@ class LauncherSystemOverview extends StatelessWidget {
                 label: 'Memory',
                 icon: Icons.view_week_outlined,
                 color: const Color(0xffb5a0ec),
-                values: [
-                  for (final sample in samples)
-                    sample.memory.totalBytes.toDouble() > 0
-                        ? 100 *
-                              sample.memory.usedBytes.toDouble() /
-                              sample.memory.totalBytes.toDouble()
-                        : null,
-                ],
+                values: series.memory,
               ),
               const ColoredBox(
                 color: launcherBorder,
@@ -61,7 +51,7 @@ class LauncherSystemOverview extends StatelessWidget {
                 label: 'GPU',
                 icon: Icons.developer_board_outlined,
                 color: const Color(0xff83c7a6),
-                values: [for (final sample in samples) _peakGpuUsage(sample)],
+                values: series.gpu,
               ),
             ],
           ),
@@ -69,17 +59,38 @@ class LauncherSystemOverview extends StatelessWidget {
       );
     },
   );
+}
 
-  double? _peakGpuUsage(SystemSnapshot sample) {
-    double? value;
-    for (final device in sample.gpus.devices) {
-      if (device.hasUtilizationPercent() &&
-          (value == null || device.utilizationPercent > value)) {
-        value = device.utilizationPercent;
-      }
+({List<double?> cpu, List<double?> memory, List<double?> gpu}) overviewUsage(
+  ConnectionMonitor monitoring,
+) {
+  final samples = monitoring.recent(limit: 30);
+  return (
+    cpu: [
+      for (final sample in samples)
+        sample.hasCpu() ? sample.cpu.usagePercent : null,
+    ],
+    memory: [
+      for (final sample in samples)
+        sample.memory.totalBytes.toDouble() > 0
+            ? 100 *
+                  sample.memory.usedBytes.toDouble() /
+                  sample.memory.totalBytes.toDouble()
+            : null,
+    ],
+    gpu: [for (final sample in samples) _peakGpuUsage(sample)],
+  );
+}
+
+double? _peakGpuUsage(SystemSnapshot sample) {
+  double? value;
+  for (final device in sample.gpus.devices) {
+    if (device.hasUtilizationPercent() &&
+        (value == null || device.utilizationPercent > value)) {
+      value = device.utilizationPercent;
     }
-    return value;
   }
+  return value;
 }
 
 class _UsageTile extends StatelessWidget {
@@ -139,47 +150,7 @@ class _UsageTile extends StatelessWidget {
             Expanded(
               child: SizedBox(
                 height: 48,
-                child: LineChart(
-                  LineChartData(
-                    minY: 0,
-                    maxY: 100,
-                    minX: 0,
-                    maxX: 29,
-                    borderData: FlBorderData(show: false),
-                    gridData: const FlGridData(show: false),
-                    titlesData: const FlTitlesData(show: false),
-                    lineTouchData: const LineTouchData(enabled: false),
-                    lineBarsData: [
-                      LineChartBarData(
-                        spots: [
-                          for (final (index, value) in values.indexed)
-                            if (value != null)
-                              FlSpot(
-                                (30 - values.length + index).toDouble(),
-                                value,
-                              )
-                            else
-                              FlSpot.nullSpot,
-                        ],
-                        color: color,
-                        barWidth: 1.5,
-                        dotData: const FlDotData(show: false),
-                        belowBarData: BarAreaData(
-                          show: true,
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              color.withValues(alpha: 0.25),
-                              color.withValues(alpha: 0),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  duration: Duration.zero,
-                ),
+                child: UsageSparkline(color: color, values: values),
               ),
             ),
           ],
@@ -187,4 +158,51 @@ class _UsageTile extends StatelessWidget {
       ),
     );
   }
+}
+
+class UsageSparkline extends StatelessWidget {
+  const UsageSparkline({super.key, required this.color, required this.values});
+
+  final Color color;
+  final List<double?> values;
+
+  @override
+  Widget build(BuildContext context) => LineChart(
+    LineChartData(
+      minY: 0,
+      maxY: 100,
+      minX: 0,
+      maxX: 29,
+      borderData: FlBorderData(show: false),
+      gridData: const FlGridData(show: false),
+      titlesData: const FlTitlesData(show: false),
+      lineTouchData: const LineTouchData(enabled: false),
+      lineBarsData: [
+        LineChartBarData(
+          spots: [
+            for (final (index, value) in values.indexed)
+              if (value != null)
+                FlSpot((30 - values.length + index).toDouble(), value)
+              else
+                FlSpot.nullSpot,
+          ],
+          color: color,
+          barWidth: 1.5,
+          dotData: const FlDotData(show: false),
+          belowBarData: BarAreaData(
+            show: true,
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                color.withValues(alpha: 0.25),
+                color.withValues(alpha: 0),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+    duration: Duration.zero,
+  );
 }

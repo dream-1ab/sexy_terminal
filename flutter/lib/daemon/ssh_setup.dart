@@ -6,6 +6,12 @@ import 'dart:math';
 import '../app_log.dart';
 import 'daemon_binaries.dart';
 
+import 'package:sexy_terminal_core/transporter.dart';
+
+import '../transport/system_ssh_transporter.dart';
+
+export 'package:sexy_terminal_core/transporter.dart' show SshForward;
+
 String quoteShell(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";
 
 String _psLiteral(String value) => "'${value.replaceAll("'", "''")}'";
@@ -15,33 +21,6 @@ String _powerShell(String script) {
     for (final unit in script.codeUnits) ...[unit & 255, unit >> 8],
   ]);
   return 'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded';
-}
-
-class SshForward {
-  const SshForward(this.remote, this.listenPort, this.host, this.port);
-
-  final bool remote;
-  final int listenPort, port;
-  final String host;
-
-  Map<String, Object> toJson() => {
-    'remote': remote,
-    'listenPort': listenPort,
-    'host': host,
-    'port': port,
-  };
-
-  factory SshForward.fromJson(Map<String, dynamic> value) => SshForward(
-    value['remote'] as bool,
-    value['listenPort'] as int,
-    value['host'] as String,
-    value['port'] as int,
-  );
-
-  List<String> get arguments {
-    final destination = host.contains(':') ? '[$host]' : host;
-    return [remote ? '-R' : '-L', '127.0.0.1:$listenPort:$destination:$port'];
-  }
 }
 
 enum DaemonIssue {
@@ -63,21 +42,22 @@ class DaemonConnectionIssue implements Exception {
 }
 
 class SshSetup {
-  SshSetup(this.host, this.port, {required this.compress});
+  SshSetup(
+    this.host,
+    this.port, {
+    required this.compress,
+    ISSHTransporter? transporter,
+  }) : transporter =
+           transporter ?? SystemSSHTransporter(host, port, compress: compress);
+
+  final ISSHTransporter transporter;
 
   final String host;
   final int? port;
   final bool compress;
   bool windows = false;
 
-  String get forwardingCommand => windows
-      ? _powerShell(
-          "[Console]::WriteLine('sexy_terminal_forwarding_ready'); "
-          '[Console]::In.ReadToEnd() | Out-Null',
-        )
-      : "printf '%s\\n' 'sexy_terminal_forwarding_ready'; exec cat >/dev/null";
-
-  Future<Process> relay(String path) => spawn(
+  Future<TransportChannel> relay(String path) => transporter.openCommand(
     windows
         ? _windowsDaemonCommand(path, 'relay')
         : 'sh -c ${quoteShell('exec ${quoteShell(path)} relay')}',
@@ -97,28 +77,12 @@ exit $process.ExitCode
 ''',
   );
 
-  Future<Process> spawn(String command, {List<String> options = const []}) {
-    if (host.isEmpty || host.startsWith('-') || host.contains(RegExp(r'\s'))) {
-      throw ArgumentError('Enter an SSH host alias or user@host');
-    }
-    return Process.start('ssh', [
-      '-T',
-      '-o',
-      compress ? 'Compression=yes' : 'Compression=no',
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=5',
-      if (port case final number?) ...['-p', '$number'],
-      ...options,
-      '--',
-      host,
-      command,
-    ]);
-  }
-
   Future<void> testAuthentication() async {
-    await _run('echo sexy_terminal_ssh_ready');
+    try {
+      await transporter.connect();
+    } finally {
+      await transporter.close();
+    }
   }
 
   Future<({String path, bool uploaded})> prepare(
@@ -304,7 +268,7 @@ foreach ($candidate in @($custom, $versioned, $managed, 'sexy_terminald.exe')) {
     try {
       try {
         await _copyWindowsBuild(build, name);
-      } on StateError catch (error) {
+      } on TransportFailure catch (error) {
         appLog(AppLogTag.workspace, 'Windows SFTP upload: $error');
         progress('Uploading the Windows daemon over SSH…');
         try {
@@ -394,45 +358,8 @@ try {
     );
   }
 
-  Future<void> _copyWindowsBuild(File build, String destination) async {
-    // Modern OpenSSH scp uses SFTP, so bytes travel independently of the shell.
-    final target = host.contains(':') && !host.contains('[')
-        ? host.replaceFirstMapped(
-            RegExp(r'(^|@)([^@]+)$'),
-            (match) => '${match[1]}[${match[2]}]',
-          )
-        : host;
-    final process = await Process.start('scp', [
-      '-B',
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=5',
-      '-o',
-      compress ? 'Compression=yes' : 'Compression=no',
-      if (port case final number?) ...['-P', '$number'],
-      '--',
-      build.absolute.path,
-      '$target:$destination',
-    ]);
-    final output = process.stdout.drain<void>();
-    final captured = StringBuffer();
-    final diagnostics = _captureStderr(process, captured);
-    try {
-      final code = await process.exitCode.timeout(const Duration(seconds: 120));
-      await output;
-      final message = (await diagnostics).trim();
-      if (code != 0) {
-        throw StateError(
-          message.isEmpty ? 'Windows SFTP upload failed ($code).' : message,
-        );
-      }
-    } on TimeoutException {
-      throw StateError(_timeoutMessage('Windows SFTP upload', 120, captured));
-    } finally {
-      process.kill();
-    }
-  }
+  Future<void> _copyWindowsBuild(File build, String destination) => transporter
+      .uploadFile(build.absolute.path, destination, remoteWindows: true);
 
   Future<bool?> daemonPortOccupied() async {
     if (windows) {
@@ -456,6 +383,16 @@ try {
       windows
           ? _windowsDaemonCommand(path, 'daemon start')
           : 'sh -c ${quoteShell('exec ${quoteShell(path)} daemon start')}',
+    );
+  }
+
+  Future<void> stopDaemon(String path) async {
+    windows = RegExp(r'(?:^|\s)Windows_NT(?:\s|$)')
+        .hasMatch(await _run(r'echo %OS% $env:OS'));
+    await _run(
+      windows
+          ? _windowsDaemonCommand(path, 'daemon stop')
+          : 'sh -c ${quoteShell('exec ${quoteShell(path)} daemon stop')}',
     );
   }
 
@@ -512,15 +449,15 @@ os.execv(sys.argv[1], [sys.argv[1], "daemon", "start", *map(os.fsdecode, args[3:
   }
 
   Future<String> _run(String command, {File? upload}) async {
-    final process = await spawn(command);
+    final process = await transporter.openCommand(command);
     final stdout = process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .join();
     final captured = StringBuffer();
-    final stderr = _captureStderr(process, captured);
+    final stderr = _captureStderr(process.stderr, captured);
     Future<String> run() async {
-      if (upload != null) await process.stdin.addStream(upload.openRead());
-      await process.stdin.close();
+      if (upload != null) await process.send(upload.openRead());
+      await process.finishInput();
       final code = await process.exitCode;
       final diagnostics = (await stderr).trim();
       if (code != 0) {
@@ -551,12 +488,15 @@ os.execv(sys.argv[1], [sys.argv[1], "daemon", "start", *map(os.fsdecode, args[3:
       if (diagnostics.isEmpty) rethrow;
       throw StateError('$error\n$diagnostics');
     } finally {
-      process.kill();
+      process.abort();
     }
   }
 
-  Future<String> _captureStderr(Process process, StringBuffer captured) async {
-    await for (final text in process.stderr.transform(
+  Future<String> _captureStderr(
+    Stream<List<int>> stderr,
+    StringBuffer captured,
+  ) async {
+    await for (final text in stderr.transform(
       const Utf8Decoder(allowMalformed: true),
     )) {
       captured.write(text);

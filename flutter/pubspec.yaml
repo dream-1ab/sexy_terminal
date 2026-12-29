@@ -28,6 +28,10 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  qr_flutter: ^4.1.0
+  cryptography: ^2.7.0
+  sexy_terminal_core:
+    path: ../packages/sexy_terminal_core
   flutter:
     sdk: flutter
   material_ui: ^1.1.0

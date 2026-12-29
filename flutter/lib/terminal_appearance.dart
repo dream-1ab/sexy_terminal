@@ -3,6 +3,12 @@ import 'package:xterm/xterm.dart';
 import 'terminal_theme_codec.dart';
 
 class TerminalAppearanceProfile {
+  static const mobileMinFontSize = 6.0;
+  static const mobileMaxFontSize = 14.0;
+
+  double get mobileFontSize =>
+      fontSize.clamp(mobileMinFontSize, mobileMaxFontSize);
+
   const TerminalAppearanceProfile({
     required this.theme,
     this.fontFamily = 'Ubuntu Mono',
