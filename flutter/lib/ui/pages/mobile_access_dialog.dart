@@ -186,7 +186,7 @@ class _MobileAccessDialogState extends State<_MobileAccessDialog> {
             ),
           ])
         : switch (_step) {
-            0 => const DialogSection('Step 1 of 4 · How it works', [
+            0 => const DialogSection('How it works', [
               Text(
                 'Mobile Access creates a separate SSH key for your phone and authorizes '
                 'it on the SSH server. This computer keeps the public key so you can '
@@ -203,7 +203,7 @@ class _MobileAccessDialogState extends State<_MobileAccessDialog> {
                 'sharing them. Anyone with both can use the device key.',
               ),
             ]),
-            1 => DialogSection('Step 2 of 4 · Set up the device', [
+            1 => DialogSection('Set up the device', [
               Text(
                 widget.access.profile.remote
                     ? 'Use the SSH host, username, and port your phone can reach.'
@@ -256,7 +256,7 @@ class _MobileAccessDialogState extends State<_MobileAccessDialog> {
                 ),
               ),
             ]),
-            2 => DialogSection('Step 3 of 4 · Transfer the configuration', [
+            2 => DialogSection('Transfer the configuration', [
               const Text(
                 'On your phone, open Sexy terminal → Add connection → Scan QR code. '
                 'Scan this code, then click Next here when your phone shows Unlock connection.',
@@ -281,7 +281,7 @@ class _MobileAccessDialogState extends State<_MobileAccessDialog> {
               const Text('Encrypted configuration'),
               SelectableText(encrypted!),
             ]),
-            3 => DialogSection('Step 4 of 4 · Transfer the password', [
+            3 => DialogSection('Transfer the password', [
               const Text(
                 'On your phone, tap Scan password on the Unlock connection screen '
                 'and scan this code, or paste the password below. Tap Unlock, then connect.',
@@ -297,7 +297,35 @@ class _MobileAccessDialogState extends State<_MobileAccessDialog> {
     return SectionedDialog(
       title: 'Mobile Access',
       canClose: !_busy,
-      sections: [section],
+      sections: [
+        if (revokeOnly)
+          section
+        else
+          DialogSection(
+            section.label,
+            const [],
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _ExportStepper(step: _step),
+                Expanded(
+                  child: ListView(
+                    key: ValueKey(_step),
+                    padding: const EdgeInsets.all(18),
+                    children: [
+                      Text(
+                        section.label,
+                        style: MacosTheme.of(context).typography.headline,
+                      ),
+                      const SizedBox(height: 12),
+                      ...section.children,
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
       sidebar: ListView(
         padding: const EdgeInsets.all(8),
         children: [
@@ -385,6 +413,71 @@ class _MobileAccessDialogState extends State<_MobileAccessDialog> {
             child: Text(_step == 3 ? 'Done' : 'Next'),
           ),
       ],
+    );
+  }
+}
+
+class _ExportStepper extends StatelessWidget {
+  const _ExportStepper({required this.step});
+
+  final int step;
+  static const _labels = ['Overview', 'Device', 'Configuration', 'Password'];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MacosTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (index, label) in _labels.indexed) ...[
+            if (index > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 11),
+                child: ColoredBox(
+                  color: index <= step ? launcherBlue : theme.dividerColor,
+                  child: const SizedBox(width: 12, height: 1),
+                ),
+              ),
+            Expanded(
+              child: Semantics(
+                selected: index == step,
+                label:
+                    'Step ${index + 1} of ${_labels.length}, $label${index < step ? ', completed' : ''}',
+                excludeSemantics: true,
+                child: Column(
+                  children: [
+                    Container(
+                      width: 23,
+                      height: 23,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: index <= step ? launcherBlue : launcherPanel,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        index < step ? '✓' : '${index + 1}',
+                        style: theme.typography.caption1.copyWith(
+                          color: index <= step ? const Color(0xffffffff) : null,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: theme.typography.caption1.copyWith(
+                        fontWeight: index == step ? FontWeight.bold : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

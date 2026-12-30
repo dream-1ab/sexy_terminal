@@ -202,12 +202,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(find.text('Connection details…')).maxLines, 1);
       expect(find.text('Delete connection…'), findsOneWidget);
-      await tester.tapAt(const Offset(12, 150));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Edit connection'));
+      await tester.tap(find.text('Edit connection…'));
       await tester.pumpAndSettle();
       expect(find.byType(SectionedDialog), findsOneWidget);
-      expect(find.text('Connection enabled'), findsOneWidget);
+      expect(find.text('Connection enabled'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

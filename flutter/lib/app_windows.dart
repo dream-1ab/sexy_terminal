@@ -42,7 +42,7 @@ WindowSpec workspaceWindowSpec(AppState appState, DaemonWorkspace workspace) {
   final id = 'workspace:${workspace.id}';
   return WindowSpec(
     id: id,
-    title: workspace.name,
+    title: '${workspace.connection.profile.label}/${workspace.name}',
     size: const Size(1200, 800),
     onClosed: () => appState.activatedWorkspaceIds.remove(workspace.id),
     builder: (context) {

@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart' show SelectionArea;
 import 'package:flutter/widgets.dart';
 import 'package:grpc/grpc.dart' show CallOptions;
 import 'package:macos_ui/macos_ui.dart';
+import 'package:material_ui/material_ui.dart'
+    show DefaultMaterialLocalizations, Divider, Icons, SelectionArea;
 
 import '../../app_state.dart';
 import '../../daemon/daemon_binaries.dart';
@@ -22,95 +23,129 @@ Future<void> showConnectionDetails(
   await showMacosSheet<void>(
     context: context,
     builder: (context) {
-      final typography = MacosTheme.of(context).typography;
+      final theme = MacosTheme.of(context);
       return MacosSheet(
-        insetPadding: const EdgeInsets.all(24),
+        insetPadding: const EdgeInsets.all(16),
         child: SizedBox(
-          width: 560,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '${profile.label} connection details',
-                  style: typography.title3,
+          width: 760,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
                 ),
-                const SizedBox(height: 12),
-                Flexible(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${profile.remote ? profile.label : 'Local'} connection details',
+                        style: theme.typography.title3,
+                      ),
+                    ),
+                    MacosIconButton(
+                      icon: const MacosIcon(Icons.close, size: 16),
+                      semanticLabel: 'Close',
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: ColoredBox(
+                  color: theme.brightness == Brightness.dark
+                      ? const Color(0xFF141414)
+                      : theme.canvasColor,
                   child: SingleChildScrollView(
-                    child: SelectionArea(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _DetailsSection(
-                            title: 'Connection',
-                            fields: [
-                              ('Status', group.statusLabel),
-                              (
-                                'Endpoint',
-                                profile.remote
-                                    ? 'SSH · ${profile.sshTarget} · port ${profile.port ?? 'from SSH config'}'
-                                    : 'Localhost',
-                              ),
-                              ('Client expects daemon', daemonVersion),
-                              if (group.error case final error?)
-                                ('Error', error),
-                            ],
-                          ),
-                          _DetailsSection(
-                            title: group.connected
-                                ? 'Daemon'
-                                : 'Last reported daemon',
-                            fields: [
-                              ('Version', status?.version),
-                              ('Running executable', status?.executable),
-                              ('Workspace config', status?.profiles),
-                              ('Working directory', status?.workingDirectory),
-                              ('Executable setting', profile.executable),
-                            ],
-                          ),
-                          _DetailsSection(
-                            title: 'Target system',
-                            fields: [
-                              ('Host name', status?.hostname),
-                              ('Operating system', status?.operatingSystem),
-                              ('Architecture', status?.architecture),
-                              ('Kernel', status?.kernelVersion),
-                            ],
-                          ),
-                          FutureBuilder<HardwareInfo>(
-                            future: hardware,
-                            builder: (context, snapshot) {
-                              if (snapshot.data case final info?) {
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Localizations.override(
+                      context: context,
+                      delegates: const [DefaultMaterialLocalizations.delegate],
+                      child: SelectionArea(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _DetailsSection(
+                              title: 'Connection',
+                              fields: [
+                                ('Status', group.statusLabel),
+                                (
+                                  'Endpoint',
+                                  profile.remote
+                                      ? 'SSH · ${profile.sshTarget} · port ${profile.port ?? 'from SSH config'}'
+                                      : 'Local',
+                                ),
+                                ('Client expects daemon', daemonVersion),
+                                if (group.error case final error?)
+                                  ('Error', error),
+                              ],
+                            ),
+                            Divider(color: theme.dividerColor, height: 24),
+                            _DetailsSection(
+                              title: group.connected
+                                  ? 'Daemon'
+                                  : 'Last reported daemon',
+                              fields: [
+                                ('Version', status?.version),
+                                ('Running executable', status?.executable),
+                                ('Workspace config', status?.profiles),
+                                ('Working directory', status?.workingDirectory),
+                                ('Executable setting', profile.executable),
+                              ],
+                            ),
+                            Divider(color: theme.dividerColor, height: 24),
+                            _DetailsSection(
+                              title: 'Target system',
+                              fields: [
+                                ('Host name', status?.hostname),
+                                ('Operating system', status?.operatingSystem),
+                                ('Architecture', status?.architecture),
+                                ('Kernel', status?.kernelVersion),
+                              ],
+                            ),
+                            Divider(color: theme.dividerColor, height: 24),
+                            FutureBuilder<HardwareInfo>(
+                              future: hardware,
+                              builder: (context, snapshot) {
+                                if (snapshot.data case final info?) {
+                                  return _DetailsSection(
+                                    title: 'Hardware',
+                                    fields: hardwareFields(info),
+                                  );
+                                }
                                 return _DetailsSection(
                                   title: 'Hardware',
-                                  fields: hardwareFields(info),
+                                  fields: [
+                                    (
+                                      'Inventory',
+                                      hardware == null
+                                          ? 'Available when connected'
+                                          : snapshot.hasError
+                                          ? 'Unavailable'
+                                          : 'Loading…',
+                                    ),
+                                  ],
                                 );
-                              }
-                              return _DetailsSection(
-                                title: 'Hardware',
-                                fields: [
-                                  (
-                                    'Inventory',
-                                    hardware == null
-                                        ? 'Available when connected'
-                                        : snapshot.hasError
-                                        ? 'Unavailable'
-                                        : 'Loading…',
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                        ],
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                Align(
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Align(
                   alignment: Alignment.centerRight,
                   child: PushButton(
                     controlSize: ControlSize.regular,
@@ -118,8 +153,8 @@ Future<void> showConnectionDetails(
                     child: const Text('Done'),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       );
@@ -137,28 +172,45 @@ class _DetailsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = MacosTheme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: theme.typography.headline),
-          const SizedBox(height: 6),
+          Text(
+            title,
+            style: theme.typography.headline.copyWith(
+              color: theme.primaryColor,
+            ),
+          ),
+          const SizedBox(height: 10),
           for (final (label, value) in fields)
             Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text.rich(
-                TextSpan(
-                  text: '$label  ',
-                  style: theme.typography.caption1,
-                  children: [
-                    TextSpan(
-                      text: value == null || value.isEmpty
-                          ? 'Unavailable'
-                          : value,
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Flexible(
+                    child: SizedBox(
+                      width: 168,
+                      child: Text(
+                        label,
+                        style: theme.typography.body.copyWith(
+                          color: theme.typography.caption1.color?.withValues(
+                            alpha: 0.75,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      value == null || value.isEmpty ? 'Unavailable' : value,
                       style: theme.typography.body,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
         ],

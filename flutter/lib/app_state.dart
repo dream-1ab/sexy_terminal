@@ -14,6 +14,8 @@ import 'daemon/generated/terminal.pbgrpc.dart';
 import 'terminal_appearance.dart';
 import 'theme_presets.dart';
 
+enum ConnectionStatus { connected, disconnected, disabled, connecting }
+
 class ConnectionGroup {
   ConnectionGroup(this.profile, {this.enabled = true});
   bool enabled;
@@ -35,6 +37,14 @@ class ConnectionGroup {
       connection != null &&
       error == null &&
       !loading;
+
+  ConnectionStatus get status => !enabled
+      ? ConnectionStatus.disabled
+      : loading
+      ? ConnectionStatus.connecting
+      : connected
+      ? ConnectionStatus.connected
+      : ConnectionStatus.disconnected;
 
   String get statusLabel => !enabled
       ? 'Disabled'

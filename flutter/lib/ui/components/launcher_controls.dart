@@ -57,7 +57,7 @@ class LauncherNavigationRow extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
-    this.active,
+    this.statusIndicator,
     this.selected = false,
     this.compact = false,
   });
@@ -65,7 +65,7 @@ class LauncherNavigationRow extends StatelessWidget {
   final String label;
   final VoidCallback onPressed;
   final IconData? icon;
-  final bool? active;
+  final Widget? statusIndicator;
   final bool selected, compact;
 
   @override
@@ -103,8 +103,7 @@ class LauncherNavigationRow extends StatelessWidget {
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
-                if (active case final active?)
-                  LauncherStatusDot(active: active),
+                ?statusIndicator,
               ],
             ],
           ),

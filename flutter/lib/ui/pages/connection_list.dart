@@ -13,6 +13,7 @@ import '../../daemon/workspace_actions.dart';
 import '../../daemon/connection.dart';
 import '../../daemon/ssh_setup.dart';
 import '../components/app_context_menu.dart';
+import '../components/connection_status_dot.dart';
 import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
 import '../components/form_text_field.dart';
 import '../components/sectioned_dialog.dart';
@@ -150,7 +151,9 @@ class _ConnectionListState extends State<ConnectionList> {
                                     : CupertinoIcons.device_laptop,
                                 selected: item == group,
                                 compact: _collapsed,
-                                active: item.connected,
+                                statusIndicator: ConnectionStatusDot(
+                                  status: item.status,
+                                ),
                                 onPressed: () => setState(() {
                                   _connectionLabel = item.profile.label;
                                   _search.clear();
@@ -219,13 +222,18 @@ class _ConnectionListState extends State<ConnectionList> {
                             ),
                             child: Row(
                               children: [
-                                LauncherStatusDot(active: group.connected),
+                                ConnectionStatusDot(status: group.status),
                                 const SizedBox(width: 7),
-                                Text(
-                                  group.connected
-                                      ? 'Daemon running'
-                                      : group.statusLabel,
-                                  style: theme.typography.caption2,
+                                ConnectionStatusColor(
+                                  status: group.status,
+                                  builder: (color) => Text(
+                                    group.connected
+                                        ? 'Daemon running'
+                                        : group.statusLabel,
+                                    style: theme.typography.caption2.copyWith(
+                                      color: color,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -273,21 +281,20 @@ class _ConnectionListState extends State<ConnectionList> {
         Row(
           children: [
             Expanded(
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: group.profile.label),
-                    TextSpan(
-                      text: '  ·  ${group.statusLabel}',
-                      style: theme.typography.caption1.copyWith(
-                        color: group.connected
-                            ? MacosColors.systemGreenColor
-                            : null,
+              child: ConnectionStatusColor(
+                status: group.status,
+                builder: (color) => Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: group.profile.label),
+                      TextSpan(
+                        text: '  ·  ${group.statusLabel}',
+                        style: theme.typography.caption1.copyWith(color: color),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                  style: theme.typography.title2,
                 ),
-                style: theme.typography.title2,
               ),
             ),
             if (group.enabled &&
@@ -307,6 +314,19 @@ class _ConnectionListState extends State<ConnectionList> {
                   _ => 'Retry',
                 }),
               ),
+            MacosTooltip(
+              message: group.enabled ? 'Disconnect' : 'Connect',
+              child: MacosIconButton(
+                semanticLabel: group.enabled ? 'Disconnect' : 'Connect',
+                icon: MacosIcon(
+                  group.enabled ? CupertinoIcons.power : CupertinoIcons.link,
+                  size: 16,
+                ),
+                onPressed: group.loading || _busy.contains(group)
+                    ? null
+                    : () => _toggleConnection(state, group),
+              ),
+            ),
             ContextMenuButton(
               horizontal: true,
               onPressedAt: (position) => showAppContextMenu(
@@ -431,7 +451,7 @@ class _ConnectionListState extends State<ConnectionList> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Open Edit connection and turn on Connection enabled.',
+                  'Connect to load this connection’s workspaces.',
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 14),
@@ -439,8 +459,8 @@ class _ConnectionListState extends State<ConnectionList> {
                   controlSize: ControlSize.regular,
                   onPressed: group.loading
                       ? null
-                      : () => _add(context, state, group: group),
-                  child: const Text('Edit connection'),
+                      : () => _toggleConnection(state, group),
+                  child: const Text('Connect'),
                 ),
               ],
             ),
@@ -837,6 +857,18 @@ class _ConnectionListState extends State<ConnectionList> {
     }
   }
 
+  Future<void> _toggleConnection(AppState state, ConnectionGroup group) async {
+    final enable = !group.enabled;
+    try {
+      await state.setConnectionEnabled(group, enable);
+    } catch (error) {
+      await _showWorkspaceError(
+        '$error',
+        title: enable ? 'Could not connect' : 'Could not disconnect',
+      );
+    }
+  }
+
   Future<void> _deleteConnection(AppState state, ConnectionGroup group) async {
     final confirmed = await showMacosAlertDialog<bool>(
       context: context,
@@ -1002,51 +1034,6 @@ class _ConnectionListState extends State<ConnectionList> {
             canClose: progress == null,
             sections: [
               DialogSection('Connection', [
-                if (group != null)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Connection enabled'),
-                            Text(
-                              'Applies immediately',
-                              style: MacosTheme.of(context).typography.caption1,
-                            ),
-                          ],
-                        ),
-                      ),
-                      MacosSwitch(
-                        value: group.enabled,
-                        onChanged: progress != null || group.loading
-                            ? null
-                            : (enabled) async {
-                                setState(() {
-                                  progress = enabled
-                                      ? 'Enabling connection…'
-                                      : 'Disabling connection…';
-                                  error = null;
-                                });
-                                try {
-                                  await state.setConnectionEnabled(
-                                    group,
-                                    enabled,
-                                  );
-                                  if (context.mounted)
-                                    setState(() => error = group.error);
-                                } catch (failure) {
-                                  if (context.mounted)
-                                    setState(() => error = '$failure');
-                                } finally {
-                                  if (context.mounted)
-                                    setState(() => progress = null);
-                                }
-                              },
-                      ),
-                    ],
-                  ),
-
                 MacosPopupButton<bool>(
                   value: remote,
                   items: const [

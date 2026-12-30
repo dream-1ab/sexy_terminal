@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:grpc/grpc.dart';
 import 'package:provider/provider.dart';
 import 'package:sexy_terminal/app_state.dart';
+import 'package:sexy_terminal/ui/components/connection_status_dot.dart';
 import 'package:sexy_terminal/terminal_appearance.dart';
 import 'package:sexy_terminal/daemon/connection.dart';
 import 'package:sexy_terminal/daemon/daemon_binaries.dart';
@@ -33,7 +34,7 @@ enum _WorkspaceAction {
   final String label;
 }
 
-enum _ConnectionAction { details, reconnect, edit, daemon, delete }
+enum _ConnectionAction { details, toggle, reconnect, edit, daemon, delete }
 
 class MobileLauncher extends StatefulWidget {
   const MobileLauncher({super.key});
@@ -129,6 +130,8 @@ class _MobileLauncherState extends State<MobileLauncher> {
       switch (action) {
         case _ConnectionAction.details:
           await _connectionDetails(group);
+        case _ConnectionAction.toggle:
+          await state.setConnectionEnabled(group, !group.enabled);
         case _ConnectionAction.reconnect:
           _manualChecks[group] = DateTime.now();
           await state.refresh(group);
@@ -829,12 +832,7 @@ class _MobileLauncherState extends State<MobileLauncher> {
                       mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Icons.circle,
-                          size: 8,
-                          color: _statusColor(item),
-                          semanticLabel: item.statusLabel,
-                        ),
+                        ConnectionStatusDot(status: item.status, size: 8),
                         const SizedBox(width: 6),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 134),
@@ -854,14 +852,6 @@ class _MobileLauncherState extends State<MobileLauncher> {
       ),
     );
   }
-
-  Color _statusColor(ConnectionGroup group) => !group.enabled
-      ? Colors.grey
-      : group.loading
-      ? Colors.amber
-      : group.connected
-      ? const Color(0xff50d6b3)
-      : Colors.redAccent;
 
   @override
   Widget build(BuildContext context) {
@@ -937,16 +927,26 @@ class _MobileLauncherState extends State<MobileLauncher> {
                               Row(
                                 children: [
                                   ExcludeSemantics(
-                                    child: Icon(
-                                      Icons.circle,
+                                    child: ConnectionStatusDot(
+                                      status: item.status,
                                       size: 8,
-                                      color: _statusColor(item),
                                     ),
                                   ),
                                   const SizedBox(width: 6),
                                   Flexible(
-                                    child: Text(
-                                      '${item.profile.sshTarget} · ${item.statusLabel}',
+                                    child: ConnectionStatusColor(
+                                      status: item.status,
+                                      builder: (color) => Text.rich(
+                                        TextSpan(
+                                          text: '${item.profile.sshTarget} · ',
+                                          children: [
+                                            TextSpan(
+                                              text: item.statusLabel,
+                                              style: TextStyle(color: color),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -986,41 +986,67 @@ class _MobileLauncherState extends State<MobileLauncher> {
                             setState(() => _selected = item.profile.label);
                             _goToPage(_workspacesPage);
                           },
-                          trailing: PopupMenuButton<_ConnectionAction>(
-                            onSelected: (action) => unawaited(
-                              _connectionAction(state, item, action),
-                            ),
-                            itemBuilder: (_) => [
-                              const PopupMenuItem(
-                                value: _ConnectionAction.details,
-                                child: Text('Connection details'),
-                              ),
-                              PopupMenuItem(
-                                value: _ConnectionAction.reconnect,
-                                enabled:
-                                    item.enabled &&
-                                    !item.loading &&
-                                    !item.daemonStopped,
-                                child: const Text('Reconnect now'),
-                              ),
-                              const PopupMenuItem(
-                                value: _ConnectionAction.edit,
-                                child: Text('Edit SSH connection'),
-                              ),
-                              PopupMenuItem(
-                                value: _ConnectionAction.daemon,
-                                enabled: item.enabled && !item.loading,
-                                child: const Text('Manage daemon'),
-                              ),
-                              PopupMenuItem(
-                                value: _ConnectionAction.delete,
-                                enabled: !item.loading,
-                                child: Text(
-                                  'Delete connection',
-                                  style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
-                                  ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: item.enabled
+                                    ? 'Disconnect'
+                                    : 'Connect',
+                                icon: Icon(
+                                  item.enabled
+                                      ? CupertinoIcons.power
+                                      : CupertinoIcons.link,
                                 ),
+                                onPressed: item.loading
+                                    ? null
+                                    : () => unawaited(
+                                        _connectionAction(
+                                          state,
+                                          item,
+                                          _ConnectionAction.toggle,
+                                        ),
+                                      ),
+                              ),
+                              PopupMenuButton<_ConnectionAction>(
+                                onSelected: (action) => unawaited(
+                                  _connectionAction(state, item, action),
+                                ),
+                                itemBuilder: (_) => [
+                                  const PopupMenuItem(
+                                    value: _ConnectionAction.details,
+                                    child: Text('Connection details'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: _ConnectionAction.reconnect,
+                                    enabled:
+                                        item.enabled &&
+                                        !item.loading &&
+                                        !item.daemonStopped,
+                                    child: const Text('Reconnect now'),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: _ConnectionAction.edit,
+                                    child: Text('Edit SSH connection'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: _ConnectionAction.daemon,
+                                    enabled: item.enabled && !item.loading,
+                                    child: const Text('Manage daemon'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: _ConnectionAction.delete,
+                                    enabled: !item.loading,
+                                    child: Text(
+                                      'Delete connection',
+                                      style: TextStyle(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.error,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
