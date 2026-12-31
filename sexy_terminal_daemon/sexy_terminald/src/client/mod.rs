@@ -1,11 +1,14 @@
+mod background;
 mod monitoring;
 pub(crate) mod relay;
 pub(crate) mod tui;
 
+pub(crate) use background::start;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use background::start_executable;
+
 use std::{
     io::{self, Write},
-    path::PathBuf,
-    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -36,103 +39,6 @@ async fn channel() -> Result<Channel> {
 
 pub(crate) async fn connect() -> Result<Client> {
     Ok(TerminalDaemonClient::new(channel().await?))
-}
-
-pub async fn start(profiles: Option<PathBuf>) -> Result<()> {
-    eprintln!("Checking daemon address {ADDRESS}");
-    // A connect can stall when the host drops packets to an unused port.
-    drop(std::net::TcpListener::bind(ADDRESS).map_err(|error| {
-        io::Error::new(error.kind(), format!("Cannot bind {ADDRESS}: {error}"))
-    })?);
-    let (log_path, log) = daemon_log()?;
-    let mut command = Command::new(std::env::current_exe()?);
-    command
-        .args(["daemon", "serve"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log.try_clone()?))
-        .stderr(Stdio::from(log));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // setsid also drops the inherited controlling terminal on Linux.
-        // The callback only makes an async-signal-safe syscall before exec.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
-            });
-        }
-    }
-    if let Some(path) = profiles {
-        command.arg("--config").arg(path);
-    }
-    eprintln!("Launching background daemon. Log: {}", log_path.display());
-    let mut child = tokio::process::Command::from(command).spawn()?;
-    eprintln!(
-        "Daemon PID {:?}. Waiting for gRPC readiness (5 s)",
-        child.id()
-    );
-    let mut last_probe = String::from("no readiness probe completed");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while tokio::time::Instant::now() < deadline {
-        if let Some(status) = child.try_wait()? {
-            return Err(format!(
-                "Daemon failed to start ({status}). See {} for details.",
-                log_path.display()
-            )
-            .into());
-        }
-        let probe_deadline = deadline.min(tokio::time::Instant::now() + Duration::from_millis(500));
-        let ready = tokio::time::timeout_at(probe_deadline, async {
-            let mut client = connect().await?;
-            client.status(rpc::Empty {}).await?;
-            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
-        })
-        .await;
-        match ready {
-            Ok(Ok(())) => {
-                println!("Daemon listening on {ADDRESS}. Log: {}", log_path.display());
-                return Ok(());
-            }
-            Ok(Err(error)) => last_probe = error.to_string(),
-            Err(_) => last_probe = "gRPC readiness probe timed out".into(),
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    eprintln!("Readiness deadline elapsed; last probe: {last_probe}. Stopping the launched daemon");
-    let _ = child.start_kill();
-    let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
-    Err(format!(
-        "Timed out waiting for daemon startup on {ADDRESS}. See {} for details.",
-        log_path.display()
-    )
-    .into())
-}
-
-fn daemon_log() -> Result<(PathBuf, std::fs::File)> {
-    let root = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .ok_or("Cannot determine the daemon log directory")?;
-    let directory = root.join("sexy_terminald");
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        builder.mode(0o700);
-        options.mode(0o600);
-    }
-    builder.create(&directory)?;
-    let path = directory.join("daemon.log");
-    let file = options.open(&path)?;
-    Ok((path, file))
 }
 
 pub async fn stop() -> Result<Option<String>> {

@@ -6,6 +6,8 @@ mod terminal_input;
 mod terminal_session;
 mod workspace_profile;
 
+pub(crate) use workspace_profile::load_standard_config;
+
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -16,6 +18,7 @@ use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::{Request, Response, Status};
 
+use crate::lifecycle::Lifecycle;
 use crate::rpc::{
     self,
     attach_request::Request as Input,
@@ -78,14 +81,17 @@ pub async fn serve(profiles: Option<PathBuf>) -> crate::Result<()> {
     let listener = std::net::TcpListener::bind(crate::ADDRESS)?;
     listener.set_nonblocking(true)?;
     // Reserve the address until the old sessions have been fully stopped.
-    let incoming = tokio::net::TcpListener::from_std(listener.try_clone()?)?;
+    let incoming = listener.try_clone()?;
+    // Tokio requires the cloned listener itself to be nonblocking.
+    incoming.set_nonblocking(true)?;
+    let incoming = tokio::net::TcpListener::from_std(incoming)?;
     eprintln!("Loading workspace configuration");
     let (profile_path, workspaces) = match profiles {
         Some(path) => {
             let workspaces = workspace_profile::load(&path)?;
             (path, workspaces)
         }
-        None => workspace_profile::load_standard_config()?,
+        None => load_standard_config()?,
     };
     eprintln!(
         "Loaded {} workspace profile(s) from {}",
@@ -109,8 +115,8 @@ pub async fn serve(profiles: Option<PathBuf>) -> crate::Result<()> {
         stop: stop.clone(),
         profile_path,
     };
-    let service = TerminalDaemonServer::new(daemon)
-        .send_compressed(tonic::codec::CompressionEncoding::Gzip);
+    let service =
+        TerminalDaemonServer::new(daemon).send_compressed(tonic::codec::CompressionEncoding::Gzip);
     eprintln!(
         "Serving terminal, filesystem, and monitoring RPCs on {}",
         crate::ADDRESS
@@ -265,6 +271,13 @@ pub(super) fn notify_change(
 }
 
 impl Daemon {
+    fn lifecycle(&self) -> Lifecycle<'_> {
+        Lifecycle::Serving {
+            profile: &self.profile_path,
+            stop: &self.stop,
+        }
+    }
+
     async fn change_session_run(
         &self,
         session: rpc::SessionRef,
@@ -430,6 +443,16 @@ fn settings(session: rpc::SessionRef, profile: &SessionProfile) -> rpc::SessionS
     }
 }
 
+fn lifecycle_error(error: Box<dyn std::error::Error + Send + Sync>) -> Status {
+    use std::io::ErrorKind;
+    match error.downcast_ref::<std::io::Error>().map(|err| err.kind()) {
+        Some(ErrorKind::InvalidInput) => Status::invalid_argument(error.to_string()),
+        Some(ErrorKind::PermissionDenied) => Status::permission_denied(error.to_string()),
+        Some(ErrorKind::WouldBlock) => Status::aborted(error.to_string()),
+        _ => Status::internal(error.to_string()),
+    }
+}
+
 #[tonic::async_trait]
 impl TerminalDaemon for Daemon {
     type AttachStream = ReceiverStream<Result<rpc::ScreenUpdate, Status>>;
@@ -451,12 +474,46 @@ impl TerminalDaemon for Daemon {
             hostname: System::host_name(),
             operating_system: System::long_os_version()
                 .or_else(|| Some(std::env::consts::OS.into())),
-            architecture: Some(System::cpu_arch()),
+            architecture: Some(crate::lifecycle::host_architecture()),
             kernel_version: System::kernel_version(),
             working_directory: std::env::current_dir()
                 .ok()
                 .map(|path| path.to_string_lossy().into_owned()),
         }))
+    }
+
+    async fn install_daemon(
+        &self,
+        request: Request<rpc::DaemonInstallRequest>,
+    ) -> Result<Response<rpc::DaemonLifecycleStatus>, Status> {
+        let request = request.into_inner();
+        self.lifecycle()
+            .install(request.executable.as_deref().map(std::path::Path::new))
+            .await
+            .map(Response::new)
+            .map_err(lifecycle_error)
+    }
+
+    async fn uninstall_daemon(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::DaemonLifecycleStatus>, Status> {
+        self.lifecycle()
+            .uninstall()
+            .await
+            .map(Response::new)
+            .map_err(lifecycle_error)
+    }
+
+    async fn get_daemon_lifecycle_status(
+        &self,
+        _: Request<rpc::Empty>,
+    ) -> Result<Response<rpc::DaemonLifecycleStatus>, Status> {
+        self.lifecycle()
+            .status()
+            .await
+            .map(Response::new)
+            .map_err(lifecycle_error)
     }
 
     async fn stop(&self, _: Request<rpc::Empty>) -> Result<Response<rpc::Empty>, Status> {

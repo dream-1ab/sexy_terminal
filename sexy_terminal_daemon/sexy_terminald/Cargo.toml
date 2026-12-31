@@ -1,6 +1,6 @@
 [package]
 name = "sexy_terminald"
-version = "0.2.13"
+version = "0.2.23"
 edition = "2024"
 
 [dependencies]
@@ -34,6 +34,15 @@ nvml-wrapper = "0.12"
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 csv = "1"
+
+[target.'cfg(windows)'.dependencies]
+base64 = "0.22"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"

@@ -8,6 +8,7 @@ import '../../app_state.dart';
 import '../../daemon/daemon_binaries.dart';
 import '../../daemon/hardware_details.dart';
 import '../../daemon/generated/monitoring.pbgrpc.dart';
+import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
 
 Future<void> showConnectionDetails(
   BuildContext context,
@@ -18,6 +19,12 @@ Future<void> showConnectionDetails(
     HardwareInfoRequest(),
     options: CallOptions(timeout: const Duration(seconds: 8)),
   );
+  final lifecycle = group.connected
+      ? connection?.client.getDaemonLifecycleStatus(
+          rpc.Empty(),
+          options: CallOptions(timeout: const Duration(seconds: 20)),
+        )
+      : null;
   final status = group.lastDaemonStatus;
   final profile = group.profile;
   await showMacosSheet<void>(
@@ -86,17 +93,70 @@ Future<void> showConnectionDetails(
                               ],
                             ),
                             Divider(color: theme.dividerColor, height: 24),
-                            _DetailsSection(
-                              title: group.connected
-                                  ? 'Daemon'
-                                  : 'Last reported daemon',
-                              fields: [
-                                ('Version', status?.version),
-                                ('Running executable', status?.executable),
-                                ('Workspace config', status?.profiles),
-                                ('Working directory', status?.workingDirectory),
-                                ('Executable setting', profile.executable),
-                              ],
+                            FutureBuilder<rpc.DaemonLifecycleStatus>(
+                              future: lifecycle,
+                              builder: (context, snapshot) {
+                                final info = snapshot.data;
+                                return _DetailsSection(
+                                  title: group.connected
+                                      ? 'Daemon'
+                                      : 'Last reported daemon',
+                                  fields: [
+                                    (
+                                      'Running version',
+                                      info == null
+                                          ? status?.version
+                                          : info.running
+                                          ? info.runningVersion
+                                          : 'Stopped',
+                                    ),
+                                    (
+                                      'Running executable',
+                                      info?.runningExecutable ??
+                                          status?.executable,
+                                    ),
+                                    if (info != null) ...[
+                                      (
+                                        'Installed version',
+                                        info.installed
+                                            ? info.installedVersion
+                                            : 'None',
+                                      ),
+                                      if (info.installed)
+                                        (
+                                          'Installed executable',
+                                          info.installedExecutable,
+                                        ),
+                                      (
+                                        'Login startup',
+                                        info.startupRegistered
+                                            ? 'Enabled'
+                                            : 'Disabled',
+                                      ),
+                                      (
+                                        'Startup mechanism',
+                                        info.startupMechanism,
+                                      ),
+                                      ('Log file', info.logPath),
+                                    ] else if (lifecycle != null)
+                                      (
+                                        'Installation status',
+                                        snapshot.hasError
+                                            ? 'Unavailable'
+                                            : 'Loading…',
+                                      ),
+                                    (
+                                      'Workspace config',
+                                      info?.workspaceConfig ?? status?.profiles,
+                                    ),
+                                    (
+                                      'Working directory',
+                                      status?.workingDirectory,
+                                    ),
+                                    ('Executable setting', profile.executable),
+                                  ],
+                                );
+                              },
                             ),
                             Divider(color: theme.dividerColor, height: 24),
                             _DetailsSection(

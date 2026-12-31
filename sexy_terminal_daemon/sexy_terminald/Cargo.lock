@@ -1668,10 +1668,11 @@ dependencies = [
 
 [[package]]
 name = "sexy_terminald"
-version = "0.2.13"
+version = "0.2.23"
 dependencies = [
  "alacritty_terminal",
  "arc-swap",
+ "base64",
  "crossterm",
  "csv",
  "inquire",
@@ -1693,6 +1694,7 @@ dependencies = [
  "tonic-prost",
  "tonic-prost-build",
  "vt100",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

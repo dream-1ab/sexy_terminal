@@ -61,6 +61,262 @@ class Empty extends $pb.GeneratedMessage {
   static Empty? _defaultInstance;
 }
 
+class DaemonInstallRequest extends $pb.GeneratedMessage {
+  factory DaemonInstallRequest({
+    $core.String? executable,
+  }) {
+    final result = DaemonInstallRequest._();
+    if (executable != null) result.executable = executable;
+    return result;
+  }
+
+  DaemonInstallRequest._();
+
+  factory DaemonInstallRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      DaemonInstallRequest()..mergeFromBuffer(data, registry);
+  factory DaemonInstallRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      DaemonInstallRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'DaemonInstallRequest',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'sexyterminal.v1'),
+      createEmptyInstance: DaemonInstallRequest.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'executable')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  DaemonInstallRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  DaemonInstallRequest copyWith(void Function(DaemonInstallRequest) updates) =>
+      super.copyWith((message) => updates(message as DaemonInstallRequest))
+          as DaemonInstallRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use DaemonInstallRequest() / DaemonInstallRequest.new instead')
+  static DaemonInstallRequest create() => DaemonInstallRequest._();
+  static $pb.GeneratedMessage $_createMessage() => DaemonInstallRequest._();
+  @$core.override
+  DaemonInstallRequest createEmptyInstance() => DaemonInstallRequest._();
+  @$core.pragma('dart2js:noInline')
+  static DaemonInstallRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<DaemonInstallRequest>(
+          DaemonInstallRequest.$_createMessage);
+  static DaemonInstallRequest? _defaultInstance;
+
+  /// Omit to use the serving daemon. An absolute path must have identical bytes.
+  @$pb.TagNumber(1)
+  $core.String get executable => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set executable($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasExecutable() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearExecutable() => $_clearField(1);
+}
+
+class DaemonLifecycleStatus extends $pb.GeneratedMessage {
+  factory DaemonLifecycleStatus({
+    $core.bool? installed,
+    $core.String? installedExecutable,
+    $core.String? installedVersion,
+    $core.bool? startupRegistered,
+    $core.String? startupMechanism,
+    $core.bool? running,
+    $core.String? runningExecutable,
+    $core.String? runningVersion,
+    $core.String? workspaceConfig,
+    $core.String? logPath,
+    $core.String? hostOperatingSystem,
+    $core.String? hostArchitecture,
+  }) {
+    final result = DaemonLifecycleStatus._();
+    if (installed != null) result.installed = installed;
+    if (installedExecutable != null)
+      result.installedExecutable = installedExecutable;
+    if (installedVersion != null) result.installedVersion = installedVersion;
+    if (startupRegistered != null) result.startupRegistered = startupRegistered;
+    if (startupMechanism != null) result.startupMechanism = startupMechanism;
+    if (running != null) result.running = running;
+    if (runningExecutable != null) result.runningExecutable = runningExecutable;
+    if (runningVersion != null) result.runningVersion = runningVersion;
+    if (workspaceConfig != null) result.workspaceConfig = workspaceConfig;
+    if (logPath != null) result.logPath = logPath;
+    if (hostOperatingSystem != null)
+      result.hostOperatingSystem = hostOperatingSystem;
+    if (hostArchitecture != null) result.hostArchitecture = hostArchitecture;
+    return result;
+  }
+
+  DaemonLifecycleStatus._();
+
+  factory DaemonLifecycleStatus.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      DaemonLifecycleStatus()..mergeFromBuffer(data, registry);
+  factory DaemonLifecycleStatus.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      DaemonLifecycleStatus()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'DaemonLifecycleStatus',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'sexyterminal.v1'),
+      createEmptyInstance: DaemonLifecycleStatus.$_createMessage)
+    ..aOB(1, _omitFieldNames ? '' : 'installed')
+    ..aOS(2, _omitFieldNames ? '' : 'installedExecutable')
+    ..aOS(3, _omitFieldNames ? '' : 'installedVersion')
+    ..aOB(4, _omitFieldNames ? '' : 'startupRegistered')
+    ..aOS(5, _omitFieldNames ? '' : 'startupMechanism')
+    ..aOB(6, _omitFieldNames ? '' : 'running')
+    ..aOS(7, _omitFieldNames ? '' : 'runningExecutable')
+    ..aOS(8, _omitFieldNames ? '' : 'runningVersion')
+    ..aOS(9, _omitFieldNames ? '' : 'workspaceConfig')
+    ..aOS(10, _omitFieldNames ? '' : 'logPath')
+    ..aOS(11, _omitFieldNames ? '' : 'hostOperatingSystem')
+    ..aOS(12, _omitFieldNames ? '' : 'hostArchitecture')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  DaemonLifecycleStatus clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  DaemonLifecycleStatus copyWith(
+          void Function(DaemonLifecycleStatus) updates) =>
+      super.copyWith((message) => updates(message as DaemonLifecycleStatus))
+          as DaemonLifecycleStatus;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use DaemonLifecycleStatus() / DaemonLifecycleStatus.new instead')
+  static DaemonLifecycleStatus create() => DaemonLifecycleStatus._();
+  static $pb.GeneratedMessage $_createMessage() => DaemonLifecycleStatus._();
+  @$core.override
+  DaemonLifecycleStatus createEmptyInstance() => DaemonLifecycleStatus._();
+  @$core.pragma('dart2js:noInline')
+  static DaemonLifecycleStatus getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<DaemonLifecycleStatus>(
+          DaemonLifecycleStatus.$_createMessage);
+  static DaemonLifecycleStatus? _defaultInstance;
+
+  /// The selected managed binary exists, independently of login registration.
+  @$pb.TagNumber(1)
+  $core.bool get installed => $_getBF(0);
+  @$pb.TagNumber(1)
+  set installed($core.bool value) => $_setBool(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasInstalled() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearInstalled() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get installedExecutable => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set installedExecutable($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasInstalledExecutable() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearInstalledExecutable() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get installedVersion => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set installedVersion($core.String value) => $_setString(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasInstalledVersion() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearInstalledVersion() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.bool get startupRegistered => $_getBF(3);
+  @$pb.TagNumber(4)
+  set startupRegistered($core.bool value) => $_setBool(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasStartupRegistered() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearStartupRegistered() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.String get startupMechanism => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set startupMechanism($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasStartupMechanism() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearStartupMechanism() => $_clearField(5);
+
+  /// During an upgrade the running daemon may differ from the installed one.
+  @$pb.TagNumber(6)
+  $core.bool get running => $_getBF(5);
+  @$pb.TagNumber(6)
+  set running($core.bool value) => $_setBool(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasRunning() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearRunning() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.String get runningExecutable => $_getSZ(6);
+  @$pb.TagNumber(7)
+  set runningExecutable($core.String value) => $_setString(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasRunningExecutable() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearRunningExecutable() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $core.String get runningVersion => $_getSZ(7);
+  @$pb.TagNumber(8)
+  set runningVersion($core.String value) => $_setString(7, value);
+  @$pb.TagNumber(8)
+  $core.bool hasRunningVersion() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearRunningVersion() => $_clearField(8);
+
+  @$pb.TagNumber(9)
+  $core.String get workspaceConfig => $_getSZ(8);
+  @$pb.TagNumber(9)
+  set workspaceConfig($core.String value) => $_setString(8, value);
+  @$pb.TagNumber(9)
+  $core.bool hasWorkspaceConfig() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearWorkspaceConfig() => $_clearField(9);
+
+  @$pb.TagNumber(10)
+  $core.String get logPath => $_getSZ(9);
+  @$pb.TagNumber(10)
+  set logPath($core.String value) => $_setString(9, value);
+  @$pb.TagNumber(10)
+  $core.bool hasLogPath() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearLogPath() => $_clearField(10);
+
+  @$pb.TagNumber(11)
+  $core.String get hostOperatingSystem => $_getSZ(10);
+  @$pb.TagNumber(11)
+  set hostOperatingSystem($core.String value) => $_setString(10, value);
+  @$pb.TagNumber(11)
+  $core.bool hasHostOperatingSystem() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearHostOperatingSystem() => $_clearField(11);
+
+  @$pb.TagNumber(12)
+  $core.String get hostArchitecture => $_getSZ(11);
+  @$pb.TagNumber(12)
+  set hostArchitecture($core.String value) => $_setString(11, value);
+  @$pb.TagNumber(12)
+  $core.bool hasHostArchitecture() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearHostArchitecture() => $_clearField(12);
+}
+
 class DaemonStatus extends $pb.GeneratedMessage {
   factory DaemonStatus({
     $core.String? profiles,

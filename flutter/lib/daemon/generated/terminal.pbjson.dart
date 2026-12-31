@@ -56,6 +56,104 @@ const Empty$json = {
 final $typed_data.Uint8List emptyDescriptor =
     $convert.base64Decode('CgVFbXB0eQ==');
 
+@$core.Deprecated('Use daemonInstallRequestDescriptor instead')
+const DaemonInstallRequest$json = {
+  '1': 'DaemonInstallRequest',
+  '2': [
+    {
+      '1': 'executable',
+      '3': 1,
+      '4': 1,
+      '5': 9,
+      '9': 0,
+      '10': 'executable',
+      '17': true
+    },
+  ],
+  '8': [
+    {'1': '_executable'},
+  ],
+};
+
+/// Descriptor for `DaemonInstallRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List daemonInstallRequestDescriptor = $convert.base64Decode(
+    'ChREYWVtb25JbnN0YWxsUmVxdWVzdBIjCgpleGVjdXRhYmxlGAEgASgJSABSCmV4ZWN1dGFibG'
+    'WIAQFCDQoLX2V4ZWN1dGFibGU=');
+
+@$core.Deprecated('Use daemonLifecycleStatusDescriptor instead')
+const DaemonLifecycleStatus$json = {
+  '1': 'DaemonLifecycleStatus',
+  '2': [
+    {'1': 'installed', '3': 1, '4': 1, '5': 8, '10': 'installed'},
+    {
+      '1': 'installed_executable',
+      '3': 2,
+      '4': 1,
+      '5': 9,
+      '10': 'installedExecutable'
+    },
+    {
+      '1': 'installed_version',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '10': 'installedVersion'
+    },
+    {
+      '1': 'startup_registered',
+      '3': 4,
+      '4': 1,
+      '5': 8,
+      '10': 'startupRegistered'
+    },
+    {
+      '1': 'startup_mechanism',
+      '3': 5,
+      '4': 1,
+      '5': 9,
+      '10': 'startupMechanism'
+    },
+    {'1': 'running', '3': 6, '4': 1, '5': 8, '10': 'running'},
+    {
+      '1': 'running_executable',
+      '3': 7,
+      '4': 1,
+      '5': 9,
+      '10': 'runningExecutable'
+    },
+    {'1': 'running_version', '3': 8, '4': 1, '5': 9, '10': 'runningVersion'},
+    {'1': 'workspace_config', '3': 9, '4': 1, '5': 9, '10': 'workspaceConfig'},
+    {'1': 'log_path', '3': 10, '4': 1, '5': 9, '10': 'logPath'},
+    {
+      '1': 'host_operating_system',
+      '3': 11,
+      '4': 1,
+      '5': 9,
+      '10': 'hostOperatingSystem'
+    },
+    {
+      '1': 'host_architecture',
+      '3': 12,
+      '4': 1,
+      '5': 9,
+      '10': 'hostArchitecture'
+    },
+  ],
+};
+
+/// Descriptor for `DaemonLifecycleStatus`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List daemonLifecycleStatusDescriptor = $convert.base64Decode(
+    'ChVEYWVtb25MaWZlY3ljbGVTdGF0dXMSHAoJaW5zdGFsbGVkGAEgASgIUglpbnN0YWxsZWQSMQ'
+    'oUaW5zdGFsbGVkX2V4ZWN1dGFibGUYAiABKAlSE2luc3RhbGxlZEV4ZWN1dGFibGUSKwoRaW5z'
+    'dGFsbGVkX3ZlcnNpb24YAyABKAlSEGluc3RhbGxlZFZlcnNpb24SLQoSc3RhcnR1cF9yZWdpc3'
+    'RlcmVkGAQgASgIUhFzdGFydHVwUmVnaXN0ZXJlZBIrChFzdGFydHVwX21lY2hhbmlzbRgFIAEo'
+    'CVIQc3RhcnR1cE1lY2hhbmlzbRIYCgdydW5uaW5nGAYgASgIUgdydW5uaW5nEi0KEnJ1bm5pbm'
+    'dfZXhlY3V0YWJsZRgHIAEoCVIRcnVubmluZ0V4ZWN1dGFibGUSJwoPcnVubmluZ192ZXJzaW9u'
+    'GAggASgJUg5ydW5uaW5nVmVyc2lvbhIpChB3b3Jrc3BhY2VfY29uZmlnGAkgASgJUg93b3Jrc3'
+    'BhY2VDb25maWcSGQoIbG9nX3BhdGgYCiABKAlSB2xvZ1BhdGgSMgoVaG9zdF9vcGVyYXRpbmdf'
+    'c3lzdGVtGAsgASgJUhNob3N0T3BlcmF0aW5nU3lzdGVtEisKEWhvc3RfYXJjaGl0ZWN0dXJlGA'
+    'wgASgJUhBob3N0QXJjaGl0ZWN0dXJl');
+
 @$core.Deprecated('Use daemonStatusDescriptor instead')
 const DaemonStatus$json = {
   '1': 'DaemonStatus',

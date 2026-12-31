@@ -57,6 +57,7 @@ class LauncherNavigationRow extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
+    this.leading,
     this.statusIndicator,
     this.selected = false,
     this.compact = false,
@@ -65,6 +66,7 @@ class LauncherNavigationRow extends StatelessWidget {
   final String label;
   final VoidCallback onPressed;
   final IconData? icon;
+  final Widget? leading;
   final Widget? statusIndicator;
   final bool selected, compact;
 
@@ -87,14 +89,16 @@ class LauncherNavigationRow extends StatelessWidget {
                 ? MainAxisAlignment.center
                 : MainAxisAlignment.start,
             children: [
-              if (icon case final icon?)
+              if (leading case final leading?)
+                leading
+              else if (icon case final icon?)
                 Icon(
                   icon,
                   size: 14,
                   color: selected ? const Color(0xffffffff) : launcherLink,
                 ),
               if (!compact) ...[
-                if (icon != null) const SizedBox(width: 7),
+                if (icon != null || leading != null) const SizedBox(width: 7),
                 Expanded(
                   child: Text(
                     label,

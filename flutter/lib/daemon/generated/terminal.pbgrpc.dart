@@ -39,6 +39,31 @@ class TerminalDaemonClient extends $grpc.Client {
     return $createUnaryCall(_$status, request, options: options);
   }
 
+  /// Register this daemon for the current user's login. Keep live sessions.
+  $grpc.ResponseFuture<$0.DaemonLifecycleStatus> installDaemon(
+    $0.DaemonInstallRequest request, {
+    $grpc.CallOptions? options,
+  }) {
+    return $createUnaryCall(_$installDaemon, request, options: options);
+  }
+
+  /// Remove login startup and request graceful shutdown after the response.
+  /// Managed executables and workspace files are retained.
+  $grpc.ResponseFuture<$0.DaemonLifecycleStatus> uninstallDaemon(
+    $0.Empty request, {
+    $grpc.CallOptions? options,
+  }) {
+    return $createUnaryCall(_$uninstallDaemon, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$0.DaemonLifecycleStatus> getDaemonLifecycleStatus(
+    $0.Empty request, {
+    $grpc.CallOptions? options,
+  }) {
+    return $createUnaryCall(_$getDaemonLifecycleStatus, request,
+        options: options);
+  }
+
   $grpc.ResponseFuture<$0.Empty> stop(
     $0.Empty request, {
     $grpc.CallOptions? options,
@@ -167,6 +192,21 @@ class TerminalDaemonClient extends $grpc.Client {
       '/sexyterminal.v1.TerminalDaemon/Status',
       ($0.Empty value) => value.writeToBuffer(),
       $0.DaemonStatus.fromBuffer);
+  static final _$installDaemon =
+      $grpc.ClientMethod<$0.DaemonInstallRequest, $0.DaemonLifecycleStatus>(
+          '/sexyterminal.v1.TerminalDaemon/InstallDaemon',
+          ($0.DaemonInstallRequest value) => value.writeToBuffer(),
+          $0.DaemonLifecycleStatus.fromBuffer);
+  static final _$uninstallDaemon =
+      $grpc.ClientMethod<$0.Empty, $0.DaemonLifecycleStatus>(
+          '/sexyterminal.v1.TerminalDaemon/UninstallDaemon',
+          ($0.Empty value) => value.writeToBuffer(),
+          $0.DaemonLifecycleStatus.fromBuffer);
+  static final _$getDaemonLifecycleStatus =
+      $grpc.ClientMethod<$0.Empty, $0.DaemonLifecycleStatus>(
+          '/sexyterminal.v1.TerminalDaemon/GetDaemonLifecycleStatus',
+          ($0.Empty value) => value.writeToBuffer(),
+          $0.DaemonLifecycleStatus.fromBuffer);
   static final _$stop = $grpc.ClientMethod<$0.Empty, $0.Empty>(
       '/sexyterminal.v1.TerminalDaemon/Stop',
       ($0.Empty value) => value.writeToBuffer(),
@@ -258,6 +298,29 @@ abstract class TerminalDaemonServiceBase extends $grpc.Service {
         false,
         ($core.List<$core.int> value) => $0.Empty.fromBuffer(value),
         ($0.DaemonStatus value) => value.writeToBuffer()));
+    $addMethod(
+        $grpc.ServiceMethod<$0.DaemonInstallRequest, $0.DaemonLifecycleStatus>(
+            'InstallDaemon',
+            installDaemon_Pre,
+            false,
+            false,
+            ($core.List<$core.int> value) =>
+                $0.DaemonInstallRequest.fromBuffer(value),
+            ($0.DaemonLifecycleStatus value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.Empty, $0.DaemonLifecycleStatus>(
+        'UninstallDaemon',
+        uninstallDaemon_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.Empty.fromBuffer(value),
+        ($0.DaemonLifecycleStatus value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.Empty, $0.DaemonLifecycleStatus>(
+        'GetDaemonLifecycleStatus',
+        getDaemonLifecycleStatus_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.Empty.fromBuffer(value),
+        ($0.DaemonLifecycleStatus value) => value.writeToBuffer()));
     $addMethod($grpc.ServiceMethod<$0.Empty, $0.Empty>(
         'Stop',
         stop_Pre,
@@ -389,6 +452,31 @@ abstract class TerminalDaemonServiceBase extends $grpc.Service {
   }
 
   $async.Future<$0.DaemonStatus> status(
+      $grpc.ServiceCall call, $0.Empty request);
+
+  $async.Future<$0.DaemonLifecycleStatus> installDaemon_Pre(
+      $grpc.ServiceCall $call,
+      $async.Future<$0.DaemonInstallRequest> $request) async {
+    return installDaemon($call, await $request);
+  }
+
+  $async.Future<$0.DaemonLifecycleStatus> installDaemon(
+      $grpc.ServiceCall call, $0.DaemonInstallRequest request);
+
+  $async.Future<$0.DaemonLifecycleStatus> uninstallDaemon_Pre(
+      $grpc.ServiceCall $call, $async.Future<$0.Empty> $request) async {
+    return uninstallDaemon($call, await $request);
+  }
+
+  $async.Future<$0.DaemonLifecycleStatus> uninstallDaemon(
+      $grpc.ServiceCall call, $0.Empty request);
+
+  $async.Future<$0.DaemonLifecycleStatus> getDaemonLifecycleStatus_Pre(
+      $grpc.ServiceCall $call, $async.Future<$0.Empty> $request) async {
+    return getDaemonLifecycleStatus($call, await $request);
+  }
+
+  $async.Future<$0.DaemonLifecycleStatus> getDaemonLifecycleStatus(
       $grpc.ServiceCall call, $0.Empty request);
 
   $async.Future<$0.Empty> stop_Pre(

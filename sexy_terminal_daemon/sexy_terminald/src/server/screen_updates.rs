@@ -41,7 +41,7 @@ pub(crate) struct TerminalReplies(pub Vec<u8>);
 impl vt100::Callbacks for TerminalReplies {
     fn unhandled_csi(
         &mut self,
-        _: &mut vt100::Screen,
+        screen: &mut vt100::Screen,
         first: Option<u8>,
         second: Option<u8>,
         params: &[&[u16]],
@@ -52,6 +52,12 @@ impl vt100::Callbacks for TerminalReplies {
         {
             // Primary Device Attributes. Advertise the basic VT100 identity.
             self.0.extend_from_slice(b"\x1b[?1;0c");
+        } else if (first, second, action) == (None, None, 'n') && params == [&[6][..]] {
+            // ConPTY waits for this report before displaying the shell prompt.
+            let (row, col) = screen.cursor_position();
+            self.0.extend_from_slice(
+                format!("\x1b[{};{}R", u32::from(row) + 1, u32::from(col) + 1).as_bytes(),
+            );
         }
     }
 }

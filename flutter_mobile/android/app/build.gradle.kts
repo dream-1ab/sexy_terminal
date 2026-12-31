@@ -14,6 +14,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Flutter prepopulates the ABI list, including 32-bit ARM. Split APKs
+    // use a separate ABI selection and cannot be combined with ndk.abiFilters.
+    if (splits.abi.isEnable) {
+        splits.abi.exclude("armeabi-v7a", "x86")
+    } else {
+        defaultConfig.ndk {
+            abiFilters.clear()
+            abiFilters.addAll(setOf("arm64-v8a", "x86_64"))
+        }
+    }
+
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.dream_1ab.sexy_terminal"

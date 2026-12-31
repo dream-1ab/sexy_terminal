@@ -135,15 +135,7 @@ pub fn load(path: &std::path::Path) -> io::Result<Vec<WorkspaceProfile>> {
 }
 
 pub fn load_standard_config() -> io::Result<(PathBuf, Vec<WorkspaceProfile>)> {
-    let root = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "Cannot determine config directory")
-        })?;
-    let path = root.join("sexy_terminald").join("workspaces.json");
+    let path = crate::lifecycle::workspace_config()?;
     let workspaces = match load(&path) {
         Ok(workspaces) => workspaces,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

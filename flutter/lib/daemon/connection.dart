@@ -427,9 +427,13 @@ class DaemonConnection {
         .transform(const Utf8Decoder(allowMalformed: true))
         .join();
     try {
-      final code = await starter.exitCode.timeout(const Duration(seconds: 8));
-      await output;
-      final diagnostics = (await errors).trim();
+      // A child that inherits the launcher's pipes can delay EOF past exit.
+      final (code, _, stderrText) = await (
+        starter.exitCode,
+        output,
+        errors,
+      ).wait.timeout(const Duration(seconds: 8));
+      final diagnostics = stderrText.trim();
       if (diagnostics.isNotEmpty) appLog(AppLogTag.workspace, diagnostics);
       if (code != 0) {
         // Another launcher may have started the daemon in the meantime.

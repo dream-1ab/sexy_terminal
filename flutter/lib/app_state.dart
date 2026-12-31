@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
 
-import 'package:grpc/grpc.dart' show GrpcError, StatusCode;
+import 'package:grpc/grpc.dart' show CallOptions, GrpcError, StatusCode;
 
 import 'daemon/connection.dart';
 import 'daemon/ssh_setup.dart';
@@ -363,6 +363,49 @@ class AppState extends ChangeNotifier {
         group.loading = false;
         notifyListeners();
       }
+    }
+  }
+
+  Future<DaemonLifecycleStatus> uninstallDaemon(ConnectionGroup group) async {
+    _ensureEditable(group);
+    final connection = group.connection;
+    if (!group.connected || connection == null) {
+      throw StateError('Connect to the daemon before uninstalling it.');
+    }
+    group.loading = true;
+    group.daemonStopped = true;
+    notifyListeners();
+    try {
+      try {
+        await _saveConnections(connections);
+      } catch (_) {
+        group.daemonStopped = false;
+        rethrow;
+      }
+      late DaemonLifecycleStatus status;
+      try {
+        status = await connection.client.uninstallDaemon(
+          Empty(),
+          options: CallOptions(timeout: const Duration(seconds: 30)),
+        );
+      } catch (_) {
+        group.daemonStopped = false;
+        await _saveConnections(connections);
+        rethrow;
+      }
+      try {
+        await _disconnect(group);
+      } finally {
+        group.connection = null;
+        group.updates = null;
+        group.listing = null;
+        group.error = null;
+        group.daemonIssue = null;
+      }
+      return status;
+    } finally {
+      group.loading = false;
+      notifyListeners();
     }
   }
 

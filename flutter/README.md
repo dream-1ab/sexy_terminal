@@ -10,13 +10,18 @@ Profiles belong to the daemon. Use **Session settings** in a tab to edit its sav
 
 Run `bash flutter/tool/build_daemon.sh` from the repository root before packaging Flutter. The script uses Zig and `cargo-zigbuild` for the Linux musl and Windows builds and builds the native macOS daemon when run on macOS. It stages the outputs in `flutter/assets/daemon-binaries/` for bundling and keeps standalone copies in `prebuild_binaries/sexy_terminald/`.
 
-Flutter extracts the appropriate bundled binary into its application-support directory on demand. For supported Linux and Windows SSH hosts, it uploads the matching build when the user approves installation or an update. For signed macOS releases, sign the native daemon before packaging the asset and verify that it launches after extraction.
+Flutter extracts the appropriate bundled binary to `daemon-binaries/<version>/<build-name>` under its application-support directory on demand. A content check allows the same file to be reused across connections. For signed macOS releases, sign the native daemon before packaging the asset and verify that it launches after extraction.
 
-In **Add connection → SSH**, the daemon executable path is optional. The app checks the remote executable with `--version`. If it is missing or the version differs from the client’s expected version, setup asks before uploading the matching daemon build. It checks the staged file’s length and version before installing it. Linux uses `~/.local/share/sexy_terminald/bin/sexy_terminald`. Windows uses a versioned directory under `%LOCALAPPDATA%\sexy_terminald\bin`. Windows sessions default to PowerShell. The setup starts the daemon if needed and verifies the gRPC connection through the SSH relay before saving the connection. If an older daemon is still running, restart it with the updated executable before reconnecting.
+In **Add connection → SSH**, the daemon executable path is optional. The app checks the supplied executable, the managed version and the host PATH with `--version`. If no matching executable is available on a supported Linux or Windows host, setup asks before uploading a build. It checks the staged file’s length and version. SSH and [daemon install](../sexy_terminal_daemon/sexy_terminald/README.md#start-at-user-login) share these host paths.
+
+- Linux uses `~/.local/share/sexy_terminald/bin/<version>/sexy_terminald`. An absolute `XDG_DATA_HOME` replaces `~/.local/share`. The same managed path is probed on macOS, where the binary must already be present.
+- Windows uses `%LOCALAPPDATA%\sexy_terminald\bin\<version>\sexy_terminald.exe`. Starting over SSH requires permission to run a scheduled task as the current user.
+
+Setup uses the executable's `relay` command to check gRPC and starts a stopped daemon as needed. Uploading a build does not register login startup. If an older daemon is still running, restart it with the updated executable when it is safe to end the running sessions.
 
 ## Known issues
 
-- Native Windows SSH support is experimental. Automatic daemon upload can fail or stall on Windows OpenSSH. To bypass the upload, copy the matching `sexy_terminald-windows-x86_64.exe` to the Windows host, place it at `%LOCALAPPDATA%\sexy_terminald\bin\sexy_terminald.exe`, and verify its version with `--version` before reconnecting. Manual installation bypasses the upload step. The Windows SSH relay still needs end-to-end validation.
+- If Windows OpenSSH cannot upload the binary, copy the matching `sexy_terminald-windows-x86_64.exe` to the managed path above, rename it to `sexy_terminald.exe`, and verify its version with `--version`.
 
 - Resizing a terminal pane does not rewrap existing terminal output or scrollback. Narrowing the pane can clip the ends of existing lines, and widening it cannot restore clipped text.
 

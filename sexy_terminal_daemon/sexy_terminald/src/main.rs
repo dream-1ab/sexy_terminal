@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
 mod client;
+mod lifecycle;
+#[cfg(windows)]
+mod scheduler;
 mod server;
 
 mod rpc {
@@ -24,7 +27,8 @@ async fn main() -> Result<()> {
     }
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
         println!(
-            "sexy_terminald daemon <start [--config FILE]|stop|restart>\n\
+            "sexy_terminald daemon <start|serve> [--config FILE]\n\
+                  sexy_terminald daemon <install|uninstall|status|stop|restart>\n\
                   sexy_terminald relay\n\
                   sexy_terminald tui\n\
                   sexy_terminald sessions list\n\
@@ -38,6 +42,22 @@ async fn main() -> Result<()> {
         }
         [mode, action, rest @ ..] if mode == "daemon" && action == "start" => {
             client::start(profile_path(rest)?).await
+        }
+        [mode, action] if mode == "daemon" && action == "install" => lifecycle::Lifecycle::Local
+            .install(None)
+            .await
+            .map(|status| {
+                println!("Installed executable: {}", status.installed_executable);
+            }),
+        [mode, action] if mode == "daemon" && action == "uninstall" => {
+            lifecycle::Lifecycle::Local.uninstall().await.map(|_| {
+                println!("Daemon stopped and startup registration removed.");
+            })
+        }
+        [mode, action] if mode == "daemon" && action == "status" => {
+            let status = lifecycle::Lifecycle::Local.status().await?;
+            print_status(&status);
+            Ok(())
         }
         [mode, action] if mode == "daemon" && action == "stop" => client::stop().await.map(|_| ()),
         [mode, action] if mode == "daemon" && action == "restart" => {
@@ -60,4 +80,19 @@ fn profile_path(args: &[String]) -> Result<Option<PathBuf>> {
         [flag, path] if flag == "--config" => Ok(Some(std::fs::canonicalize(path)?)),
         _ => Err("Expected --config FILE".into()),
     }
+}
+
+fn print_status(status: &rpc::DaemonLifecycleStatus) {
+    println!("installed: {}", status.installed);
+    println!("installedExecutable: {}", status.installed_executable);
+    println!("installedVersion: {}", status.installed_version);
+    println!("startupRegistration: {}", status.startup_registered);
+    println!("startupMechanism: {}", status.startup_mechanism);
+    println!("running: {}", status.running);
+    println!("runningExecutable: {}", status.running_executable);
+    println!("runningVersion: {}", status.running_version);
+    println!("workspaceConfig: {}", status.workspace_config);
+    println!("logPath: {}", status.log_path);
+    println!("hostOperatingSystem: {}", status.host_operating_system);
+    println!("hostArchitecture: {}", status.host_architecture);
 }

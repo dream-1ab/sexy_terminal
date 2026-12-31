@@ -2,7 +2,13 @@
 
 ## SSH connections
 
-Windows remote hosts are experimental. SSH authentication and daemon upload can succeed while the daemon still fails to start in the background or answer requests.
+SSH setup can upload a matching daemon to a Linux or Windows host with your approval. On Windows, background startup over SSH requires permission to create a task in Task Scheduler. Closing SSH leaves the daemon and terminal sessions running.
+
+## Start the daemon at login
+
+Run `sexy_terminald daemon install` on the host as the user who owns the workspace. This registers login startup and starts the daemon if needed. Use `sexy_terminald daemon status` to check which executable is running and which version is registered for the next login.
+
+Use `sexy_terminald daemon stop` to stop the current sessions while keeping login startup enabled. Use `sexy_terminald daemon uninstall` to stop sessions and remove login startup. Uninstall keeps your workspace files and the versioned binary. See the [daemon guide](sexy_terminal_daemon/sexy_terminald/README.md#start-at-user-login) for paths and platform requirements.
 
 ## Workspace profiles
 

@@ -3,6 +3,12 @@ package sexyterminal.v1;
 
 service TerminalDaemon {
   rpc Status(Empty) returns (DaemonStatus);
+  // Register this daemon for the current user's login. Keep live sessions.
+  rpc InstallDaemon(DaemonInstallRequest) returns (DaemonLifecycleStatus);
+  // Remove login startup and request graceful shutdown after the response.
+  // Managed executables and workspace files are retained.
+  rpc UninstallDaemon(Empty) returns (DaemonLifecycleStatus);
+  rpc GetDaemonLifecycleStatus(Empty) returns (DaemonLifecycleStatus);
   rpc Stop(Empty) returns (Empty);
   rpc CreateWorkspace(WorkspaceRef) returns (Empty);
   rpc RenameWorkspace(RenameWorkspaceRequest) returns (Empty);
@@ -22,6 +28,26 @@ service TerminalDaemon {
   rpc Attach(stream AttachRequest) returns (stream ScreenUpdate);
 }
 message Empty {}
+message DaemonInstallRequest {
+  // Omit to use the serving daemon. An absolute path must have identical bytes.
+  optional string executable = 1;
+}
+message DaemonLifecycleStatus {
+  // The selected managed binary exists, independently of login registration.
+  bool installed = 1;
+  string installed_executable = 2;
+  string installed_version = 3;
+  bool startup_registered = 4;
+  string startup_mechanism = 5;
+  // During an upgrade the running daemon may differ from the installed one.
+  bool running = 6;
+  string running_executable = 7;
+  string running_version = 8;
+  string workspace_config = 9;
+  string log_path = 10;
+  string host_operating_system = 11;
+  string host_architecture = 12;
+}
 message DaemonStatus {
   optional string profiles = 1;
   string version = 2;

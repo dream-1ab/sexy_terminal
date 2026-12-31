@@ -541,3 +541,33 @@ mod tests {
         assert!(output.contains("30 100"), "{output:?}");
     }
 }
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn powershell_conpty_displays_a_prompt_without_a_client() {
+    use std::time::Duration;
+
+    let mut command = CommandBuilder::new(get_default_shell());
+    command.args(["-NoLogo", "-NoProfile"]);
+    let connection =
+        TerminalConnection::new("test".into(), "powershell".into(), 80, 24).start(command);
+    let (_, mut updates) = connection.subscribe();
+    let prompt = tokio::time::timeout(Duration::from_secs(10), async {
+        while !connection.snapshot().screen.contents().contains("PS ") {
+            updates.recv().await.unwrap();
+        }
+        connection
+            .send(TerminalCommand::Text(
+                "Write-Output ('PTY-' + 'OK')\r".into(),
+            ))
+            .await
+            .unwrap();
+        while !connection.snapshot().screen.contents().contains("PTY-OK") {
+            updates.recv().await.unwrap();
+        }
+    })
+    .await;
+
+    connection.kill().await;
+    prompt.expect("PowerShell should display its prompt and command output through ConPTY");
+}

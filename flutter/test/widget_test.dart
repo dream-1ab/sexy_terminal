@@ -4,6 +4,7 @@ import 'package:dock_panel/dock_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:macos_ui/macos_ui.dart' show PushButton;
 import 'package:provider/provider.dart';
 import 'package:sexy_terminal/app_state.dart';
 import 'package:sexy_terminal/daemon/connection.dart';
@@ -206,6 +207,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SectionedDialog), findsOneWidget);
       expect(find.text('Connection enabled'), findsNothing);
+      await tester.tap(find.text('Daemon'));
+      await tester.pumpAndSettle();
+      for (final label in [
+        'Install daemon',
+        'Uninstall daemon…',
+        'Refresh status',
+      ]) {
+        final button = find.ancestor(
+          of: find.text(label),
+          matching: find.byType(PushButton),
+        );
+        expect(tester.widget<PushButton>(button).onPressed, isNull);
+      }
       expect(tester.takeException(), isNull);
     },
   );

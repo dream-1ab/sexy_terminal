@@ -69,7 +69,7 @@ $info = New-Object System.Diagnostics.ProcessStartInfo
 $info.UseShellExecute = $false
 '''
     '\n\$info.FileName = ${_psLiteral(path)}'
-    '\n\$info.Arguments = ${_psLiteral(arguments)}'
+    '\n\$info.Arguments = ${_psLiteral(arguments)}\n'
     r'''
 $process = [System.Diagnostics.Process]::Start($info)
 $process.WaitForExit()
@@ -100,7 +100,8 @@ exit $process.ExitCode
         : quoteShell(executable);
     final probe = await _run(
       'sh -c ${quoteShell(r'''
-managed="$HOME/.local/share/sexy_terminald/bin/sexy_terminald"
+case "$XDG_DATA_HOME" in /*) data=$XDG_DATA_HOME;; *) data="$HOME/.local/share";; esac
+managed="$data/sexy_terminald/bin/${2#* }/sexy_terminald"
 candidate=$1
 case "$candidate" in '~/'*) candidate="$HOME/${candidate#??}";; esac
 expected=$2
@@ -129,8 +130,9 @@ printf 'SEXY_DAEMON_ARCH=%s\n' "$(uname -m)"
         .lastOrNull
         ?.substring(key.length + 1);
     var path = field('SEXY_DAEMON_PATH');
-    if (path == null)
+    if (path == null) {
       throw StateError('The remote daemon check returned no result.');
+    }
     final reported = field('SEXY_DAEMON_VERSION');
     final needsUpload =
         path.isEmpty || reported != 'sexy_terminald $daemonVersion';
@@ -159,15 +161,17 @@ printf 'SEXY_DAEMON_ARCH=%s\n' "$(uname -m)"
               : 'Installed daemon reports $installed. Expected sexy_terminald $daemonVersion.',
         );
       }
-      if (!await confirmUpload(installed))
+      if (!await confirmUpload(installed)) {
         throw StateError('Daemon upload cancelled.');
+      }
       progress('Uploading the Linux daemon…');
       final size = await build.length();
       final result = await _run(
         'sh -c ${quoteShell(r'''
 set -eu
 umask 077
-dir="$HOME/.local/share/sexy_terminald/bin"
+case "${XDG_DATA_HOME:-}" in /*) data=$XDG_DATA_HOME;; *) data="$HOME/.local/share";; esac
+dir="$data/sexy_terminald/bin/${2#* }"
 mkdir -p "$dir"
 tmp=$(mktemp "$dir/.sexy_terminald.XXXXXXXX.part")
 trap 'rm -f "$tmp"' EXIT
@@ -185,8 +189,9 @@ printf 'SEXY_DAEMON_PATH=%s\n' "$dir/sexy_terminald"
           .where((line) => line.startsWith('SEXY_DAEMON_PATH='))
           .lastOrNull
           ?.substring('SEXY_DAEMON_PATH='.length);
-      if (path == null || path.isEmpty)
+      if (path == null || path.isEmpty) {
         throw StateError('Upload returned no executable path.');
+      }
     }
     return (path: path, uploaded: needsUpload);
   }
@@ -196,17 +201,18 @@ printf 'SEXY_DAEMON_PATH=%s\n' "$dir/sexy_terminald"
     void Function(String) progress,
     Future<bool> Function(String?)? confirmUpload,
   ) async {
-    const managed = r"$env:LOCALAPPDATA\sexy_terminald\bin\sexy_terminald.exe";
+    const managed =
+        r'$env:LOCALAPPDATA\sexy_terminald\bin'
+        '\\$daemonVersion\\sexy_terminald.exe';
     final probe = await _run(
       _powerShell(
         '\$custom = ${_psLiteral(executable)}\n'
-        '\$managed = "$managed"\n'
         '\$expected = ${_psLiteral('sexy_terminald $daemonVersion')}\n'
+        '\$managed = "$managed"\n'
         r'''
 $found = ''
 $version = ''
-$versioned = Join-Path (Join-Path (Split-Path -Parent $managed) ($expected -replace '^sexy_terminald ', '')) 'sexy_terminald.exe'
-foreach ($candidate in @($custom, $versioned, $managed, 'sexy_terminald.exe')) {
+foreach ($candidate in @($custom, $managed, 'sexy_terminald.exe')) {
     $resolved = Get-Command -Name $candidate -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$resolved) { continue }
     $reported = (& $resolved.Source --version | Out-String).Trim()
@@ -229,8 +235,9 @@ foreach ($candidate in @($custom, $versioned, $managed, 'sexy_terminald.exe')) {
         .lastOrNull
         ?.substring(key.length + 1);
     final path = field('SEXY_DAEMON_PATH');
-    if (path == null)
+    if (path == null) {
       throw StateError('The Windows daemon check returned no result.');
+    }
     final version = field('SEXY_DAEMON_VERSION');
     if (path.isNotEmpty && version == 'sexy_terminald $daemonVersion') {
       return (path: path, uploaded: false);
@@ -252,10 +259,12 @@ foreach ($candidate in @($custom, $versioned, $managed, 'sexy_terminald.exe')) {
       );
     }
     final build = await findDaemonBuild('sexy_terminald-windows-x86_64.exe');
-    if (build == null)
+    if (build == null) {
       throw StateError('The bundled Windows daemon is missing.');
-    if (!await confirmUpload(installed))
+    }
+    if (!await confirmUpload(installed)) {
       throw StateError('Daemon upload cancelled.');
+    }
     progress('Uploading the Windows daemon…');
     final expectedSize = await build.length();
     final random = Random.secure();
@@ -319,10 +328,6 @@ $temp = Join-Path $HOME $uploadName
 try {
     if ((Get-Item -LiteralPath $temp).Length -ne $expectedSize) { throw 'Incomplete daemon upload.' }
     if ((& $temp --version | Out-String).Trim() -ne $expected) { throw 'Unexpected daemon version.' }
-    # Use an immutable version directory so a running executable can be replaced on upgrade.
-    $versionDir = Join-Path $dir ($expected -replace '^sexy_terminald ', '')
-    [IO.Directory]::CreateDirectory($versionDir) | Out-Null
-    $target = Join-Path $versionDir 'sexy_terminald.exe'
     if (![IO.File]::Exists($target)) { [IO.File]::Move($temp, $target) }
     if ((& $target --version | Out-String).Trim() -ne $expected) { throw 'Unexpected installed daemon version.' }
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -350,8 +355,9 @@ try {
         .convert(output)
         .where((line) => line.startsWith('SEXY_DAEMON_PATH='))
         .lastOrNull;
-    if (uploaded == null)
+    if (uploaded == null) {
       throw StateError('Windows upload returned no executable path.');
+    }
     return (
       path: uploaded.substring('SEXY_DAEMON_PATH='.length),
       uploaded: true,
@@ -405,8 +411,9 @@ try {
   }
 
   Future<void> recoverUnresponsiveDaemon(String path) async {
-    if (windows)
+    if (windows) {
       throw UnsupportedError('Force recovery is available on Linux hosts.');
+    }
 
     const script = r'''
 import os, re, select, signal, subprocess, sys

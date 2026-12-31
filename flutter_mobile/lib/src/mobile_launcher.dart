@@ -3,10 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
-import 'package:grpc/grpc.dart';
+import 'package:grpc/grpc.dart' show CallOptions;
 import 'package:provider/provider.dart';
 import 'package:sexy_terminal/app_state.dart';
 import 'package:sexy_terminal/ui/components/connection_status_dot.dart';
+import 'package:sexy_terminal/ui/components/host_os_icon.dart';
 import 'package:sexy_terminal/terminal_appearance.dart';
 import 'package:sexy_terminal/daemon/connection.dart';
 import 'package:sexy_terminal/daemon/daemon_binaries.dart';
@@ -216,6 +217,7 @@ class _MobileLauncherState extends State<MobileLauncher> {
   Future<void> _connectionDetails(ConnectionGroup group) {
     final profile = group.profile;
     final daemon = group.lastDaemonStatus;
+    final lifecycle = group.connected ? _readDaemonLifecycle(group) : null;
     final hardware = group.connected
         ? group.connection?.monitor.getHardwareInfo(
             HardwareInfoRequest(),
@@ -303,6 +305,25 @@ class _MobileLauncherState extends State<MobileLauncher> {
                           ('Configuration file', daemon?.profiles),
                           ('Working directory', daemon?.workingDirectory),
                         ]),
+                        if (lifecycle != null)
+                          FutureBuilder<rpc.DaemonLifecycleStatus>(
+                            future: lifecycle,
+                            builder: (context, snapshot) => _detailsSection(
+                              context,
+                              'Daemon installation',
+                              [
+                                if (snapshot.data case final status?)
+                                  ..._daemonLifecycleFields(status)
+                                else
+                                  (
+                                    'Status',
+                                    snapshot.hasError
+                                        ? 'Unavailable'
+                                        : 'Loading…',
+                                  ),
+                              ],
+                            ),
+                          ),
                         _detailsSection(context, 'Target system', [
                           ('Operating system', daemon?.operatingSystem),
                           ('Architecture', daemon?.architecture),
@@ -919,7 +940,7 @@ class _MobileLauncherState extends State<MobileLauncher> {
                     for (final item in state.connections)
                       Card(
                         child: ListTile(
-                          leading: const Icon(CupertinoIcons.cube_box),
+                          leading: _mobileHostIcon(item, size: 28),
                           title: Text(item.profile.label),
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -995,7 +1016,7 @@ class _MobileLauncherState extends State<MobileLauncher> {
                                     : 'Connect',
                                 icon: Icon(
                                   item.enabled
-                                      ? CupertinoIcons.power
+                                      ? Icons.link_off
                                       : CupertinoIcons.link,
                                 ),
                                 onPressed: item.loading
@@ -1086,6 +1107,19 @@ class _MobileLauncherState extends State<MobileLauncher> {
                       ],
                       if (group.connection case final connection?
                           when group.connected) ...[
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: _mobileHostIcon(group, size: 36),
+                          title: Text(group.profile.label),
+                          subtitle: Text(
+                            [
+                              if (group.lastDaemonStatus case final status?)
+                                '${status.operatingSystem} ${status.architecture}'
+                                    .trim(),
+                              ?group.daemonVersionLabel,
+                            ].where((value) => value.isNotEmpty).join(' · '),
+                          ),
+                        ),
                         MobileOverview(
                           monitoring: connection.monitoring,
                           onMonitor: () => _openTool(connection, monitor: true),
@@ -1249,6 +1283,59 @@ class _DaemonManagerState extends State<_DaemonManager> {
   );
   String? _message;
   bool _busy = false;
+  late Future<rpc.DaemonLifecycleStatus>? _lifecycle = widget.group.connected
+      ? _readDaemonLifecycle(widget.group)
+      : null;
+
+  Future<void> _changeInstallation({required bool uninstall}) async {
+    final group = widget.group;
+    if (uninstall) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Uninstall daemon on ${group.profile.label}?'),
+          content: const Text(
+            'This disables login startup and stops active terminal sessions. '
+            'Workspace files and daemon binaries are kept.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Uninstall'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    if (_busy || !group.connected) return;
+    await _run(() async {
+      final status = uninstall
+          ? await widget.state.uninstallDaemon(group)
+          : await group.connection!.client.installDaemon(
+              rpc.DaemonInstallRequest(),
+              options: CallOptions(timeout: const Duration(seconds: 30)),
+            );
+      if (mounted) {
+        setState(() {
+          _lifecycle = Future.value(status);
+        });
+      }
+    });
+  }
+
+  void _refreshLifecycle() {
+    final pending = widget.group.connected
+        ? _readDaemonLifecycle(widget.group)
+        : null;
+    setState(() {
+      _lifecycle = pending;
+    });
+  }
 
   Future<void> _run(Future<void> Function() action) async {
     setState(() {
@@ -1307,7 +1394,7 @@ class _DaemonManagerState extends State<_DaemonManager> {
                   children: [
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(CupertinoIcons.cube_box),
+                      leading: _mobileHostIcon(group, size: 32),
                       title: Text(group.profile.label),
                       subtitle: Text(
                         [
@@ -1350,6 +1437,7 @@ class _DaemonManagerState extends State<_DaemonManager> {
                             onPressed: canControl
                                 ? () => _run(() async {
                                     await widget.state.startDaemon(group);
+                                    if (mounted) _refreshLifecycle();
                                     if (group.error case final error?)
                                       throw StateError(error);
                                   })
@@ -1370,6 +1458,7 @@ class _DaemonManagerState extends State<_DaemonManager> {
                                           group.daemonIssue ==
                                           DaemonIssue.unresponsive,
                                     );
+                                    if (mounted) _refreshLifecycle();
                                     if (group.error case final error?)
                                       throw StateError(error);
                                     if (mounted)
@@ -1389,13 +1478,79 @@ class _DaemonManagerState extends State<_DaemonManager> {
                               ).colorScheme.error,
                             ),
                             onPressed: canControl && group.connected
-                                ? () =>
-                                      _run(() => widget.state.stopDaemon(group))
+                                ? () => _run(() async {
+                                    await widget.state.stopDaemon(group);
+                                    if (mounted) _refreshLifecycle();
+                                  })
                                 : null,
                             child: const Text('Stop'),
                           ),
                         ],
                       ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Daemon installation',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    FutureBuilder<rpc.DaemonLifecycleStatus>(
+                      future: _lifecycle,
+                      builder: (context, snapshot) {
+                        final status = snapshot.data;
+                        final canManage = canControl && group.connected;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                FilledButton.tonal(
+                                  onPressed: canManage
+                                      ? () => _changeInstallation(
+                                          uninstall: false,
+                                        )
+                                      : null,
+                                  child: Text(
+                                    status?.startupRegistered == true
+                                        ? 'Reinstall daemon'
+                                        : 'Install daemon',
+                                  ),
+                                ),
+                                OutlinedButton(
+                                  onPressed: canManage
+                                      ? () =>
+                                            _changeInstallation(uninstall: true)
+                                      : null,
+                                  child: const Text('Uninstall daemon…'),
+                                ),
+                                TextButton(
+                                  onPressed: canManage
+                                      ? _refreshLifecycle
+                                      : null,
+                                  child: const Text('Refresh status'),
+                                ),
+                              ],
+                            ),
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting)
+                              const Text('Checking daemon status…')
+                            else if (snapshot.hasError)
+                              SelectableText(
+                                'Could not read status: ${snapshot.error}',
+                              )
+                            else if (status != null) ...[
+                              for (final (label, value)
+                                  in _daemonLifecycleFields(status))
+                                if (value.isNotEmpty)
+                                  SelectableText('$label: $value'),
+                            ] else
+                              const Text(
+                                'Connect to the daemon to view its installation.',
+                              ),
+                          ],
+                        );
+                      },
                     ),
                     if (_busy) const LinearProgressIndicator(),
                     if (_message case final message?) SelectableText(message),
@@ -1440,6 +1595,35 @@ class _DaemonManagerState extends State<_DaemonManager> {
     );
   }
 }
+
+Widget _mobileHostIcon(ConnectionGroup group, {required double size}) {
+  final os = group.lastDaemonStatus?.operatingSystem;
+  return os == null || os.trim().isEmpty
+      ? Icon(CupertinoIcons.cube_box, size: size)
+      : SizedBox(
+          width: size,
+          child: Center(child: HostOsIcon(os, size: size)),
+        );
+}
+
+Future<rpc.DaemonLifecycleStatus> _readDaemonLifecycle(ConnectionGroup group) =>
+    group.connection!.client.getDaemonLifecycleStatus(
+      rpc.Empty(),
+      options: CallOptions(timeout: const Duration(seconds: 20)),
+    );
+
+List<(String, String)> _daemonLifecycleFields(
+  rpc.DaemonLifecycleStatus status,
+) => [
+  ('Installed version', status.installed ? status.installedVersion : 'None'),
+  ('Running version', status.running ? status.runningVersion : 'Stopped'),
+  ('Login startup', status.startupRegistered ? 'Enabled' : 'Disabled'),
+  ('Startup mechanism', status.startupMechanism),
+  if (status.installed) ('Installed executable', status.installedExecutable),
+  if (status.running) ('Running executable', status.runningExecutable),
+  ('Workspace config', status.workspaceConfig),
+  ('Log file', status.logPath),
+];
 
 class _ConnectionEditor extends StatefulWidget {
   const _ConnectionEditor({this.group, this.imported});

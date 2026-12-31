@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart' show SelectableText;
+import 'package:material_ui/material_ui.dart' show Icons, SelectableText;
 
 import 'dart:io';
 
@@ -14,6 +14,7 @@ import '../../daemon/connection.dart';
 import '../../daemon/ssh_setup.dart';
 import '../components/app_context_menu.dart';
 import '../components/connection_status_dot.dart';
+import '../components/host_os_icon.dart';
 import '../../daemon/generated/terminal.pbgrpc.dart' as rpc;
 import '../components/form_text_field.dart';
 import '../components/sectioned_dialog.dart';
@@ -149,6 +150,24 @@ class _ConnectionListState extends State<ConnectionList> {
                                 icon: item.profile.remote
                                     ? CupertinoIcons.cube
                                     : CupertinoIcons.device_laptop,
+                                leading: switch (item
+                                    .lastDaemonStatus
+                                    ?.operatingSystem) {
+                                  final os? when os.trim().isNotEmpty =>
+                                    SizedBox(
+                                      width: 14,
+                                      child: Center(
+                                        child: HostOsIcon(
+                                          os,
+                                          size: 14,
+                                          color: item == group
+                                              ? const Color(0xffffffff)
+                                              : launcherLink,
+                                        ),
+                                      ),
+                                    ),
+                                  _ => null,
+                                },
                                 selected: item == group,
                                 compact: _collapsed,
                                 statusIndicator: ConnectionStatusDot(
@@ -280,21 +299,57 @@ class _ConnectionListState extends State<ConnectionList> {
       children: [
         Row(
           children: [
-            Expanded(
-              child: ConnectionStatusColor(
-                status: group.status,
-                builder: (color) => Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: group.profile.label),
-                      TextSpan(
-                        text: '  ·  ${group.statusLabel}',
-                        style: theme.typography.caption1.copyWith(color: color),
-                      ),
-                    ],
+            if (group.lastDaemonStatus?.operatingSystem case final os?
+                when os.trim().isNotEmpty) ...[
+              SizedBox(
+                width: 42,
+                child: Center(
+                  child: HostOsIcon(
+                    os,
+                    size: 36,
+                    color: theme.typography.title2.color,
                   ),
-                  style: theme.typography.title2,
                 ),
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConnectionStatusColor(
+                    status: group.status,
+                    builder: (color) => Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(text: group.profile.label),
+                          TextSpan(
+                            text: '  ·  ${group.statusLabel}',
+                            style: theme.typography.caption1.copyWith(
+                              color: color,
+                            ),
+                          ),
+                        ],
+                      ),
+                      style: theme.typography.title2,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (group.profile.remote)
+                        group.profile.sshTarget
+                      else
+                        'Local default',
+                      if (group.lastDaemonStatus case final status?)
+                        if (status.operatingSystem.isNotEmpty)
+                          '${status.operatingSystem} ${status.architecture}'
+                              .trim(),
+                      ?group.daemonVersionLabel,
+                    ].join(' · '),
+                    style: theme.typography.caption1,
+                  ),
+                ],
               ),
             ),
             if (group.enabled &&
@@ -319,7 +374,7 @@ class _ConnectionListState extends State<ConnectionList> {
               child: MacosIconButton(
                 semanticLabel: group.enabled ? 'Disconnect' : 'Connect',
                 icon: MacosIcon(
-                  group.enabled ? CupertinoIcons.power : CupertinoIcons.link,
+                  group.enabled ? Icons.link_off : CupertinoIcons.link,
                   size: 16,
                 ),
                 onPressed: group.loading || _busy.contains(group)
@@ -365,19 +420,6 @@ class _ConnectionListState extends State<ConnectionList> {
               ),
             ),
           ],
-        ),
-        Text(
-          [
-            if (group.profile.remote)
-              group.profile.sshTarget
-            else
-              'Local default',
-            if (group.lastDaemonStatus case final status?)
-              if (status.operatingSystem.isNotEmpty)
-                '${status.operatingSystem} ${status.architecture}'.trim(),
-            ?group.daemonVersionLabel,
-          ].join(' · '),
-          style: theme.typography.caption1,
         ),
         if (group.error case final error? when group.enabled)
           SelectableText(error),
@@ -985,6 +1027,33 @@ class _ConnectionListState extends State<ConnectionList> {
       ) ??
       false;
 
+  Future<bool> _confirmUninstall(
+    BuildContext context,
+    ConnectionGroup group,
+  ) async =>
+      await showMacosAlertDialog<bool>(
+        context: context,
+        builder: (context) => MacosAlertDialog(
+          appIcon: const MacosIcon(CupertinoIcons.trash, size: 36),
+          title: Text('Uninstall daemon on ${group.profile.label}?'),
+          message: const Text(
+            'This removes login startup and stops all active terminal '
+            'sessions on this host. Workspace files and daemon binaries are kept.',
+          ),
+          secondaryButton: PushButton(
+            controlSize: ControlSize.large,
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          primaryButton: PushButton(
+            controlSize: ControlSize.large,
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Uninstall'),
+          ),
+        ),
+      ) ??
+      false;
+
   ({String host, int? port})? _sshTarget(
     TextEditingController host,
     TextEditingController username,
@@ -1026,6 +1095,45 @@ class _ConnectionListState extends State<ConnectionList> {
       var compressSsh = existing?.compressSsh ?? true;
       String? error;
       String? progress;
+      // Read status when the Daemon tab is first shown.
+      Future<rpc.DaemonLifecycleStatus>? daemonStatus;
+      Future<rpc.DaemonLifecycleStatus> readStatus(ConnectionGroup target) =>
+          target.connection!.client.getDaemonLifecycleStatus(
+            rpc.Empty(),
+            options: CallOptions(timeout: const Duration(seconds: 20)),
+          );
+
+      Future<void> changeInstallation(
+        BuildContext context,
+        StateSetter setState,
+        ConnectionGroup target, {
+        required bool uninstall,
+      }) async {
+        if (uninstall && !await _confirmUninstall(context, target)) return;
+        if (!context.mounted || !target.connected || progress != null) return;
+        setState(() {
+          progress = uninstall ? 'Uninstalling daemon…' : 'Installing daemon…';
+          error = null;
+        });
+        try {
+          final status = uninstall
+              ? await state.uninstallDaemon(target)
+              : await target.connection!.client.installDaemon(
+                  rpc.DaemonInstallRequest(),
+                  options: CallOptions(timeout: const Duration(seconds: 30)),
+                );
+          if (context.mounted) {
+            setState(() {
+              daemonStatus = Future.value(status);
+            });
+          }
+        } catch (failure) {
+          if (context.mounted) setState(() => error = '$failure');
+        } finally {
+          if (context.mounted) setState(() => progress = null);
+        }
+      }
+
       await showSectionedDialog<void>(
         context: context,
         builder: (context) => StatefulBuilder(
@@ -1188,22 +1296,33 @@ class _ConnectionListState extends State<ConnectionList> {
                     onPressed: progress != null
                         ? null
                         : () async {
-                            if (!await _confirmRestart(context, group) ||
-                                !context.mounted)
+                            final starting = group.daemonStopped;
+                            if ((!starting &&
+                                    !await _confirmRestart(context, group)) ||
+                                !context.mounted) {
                               return;
+                            }
                             setState(() {
-                              progress = 'Restarting daemon…';
+                              progress = starting
+                                  ? 'Starting daemon…'
+                                  : 'Restarting daemon…';
                               error = null;
                             });
                             try {
-                              await state.restartDaemon(group, (message) {
-                                if (context.mounted)
-                                  setState(() => progress = message);
-                              });
+                              if (starting) {
+                                await state.startDaemon(group);
+                              } else {
+                                await state.restartDaemon(group, (message) {
+                                  if (context.mounted) {
+                                    setState(() => progress = message);
+                                  }
+                                });
+                              }
                               if (context.mounted) {
                                 setState(() {
                                   progress = null;
                                   error = group.error;
+                                  daemonStatus = null;
                                 });
                               }
                             } catch (failure) {
@@ -1214,7 +1333,102 @@ class _ConnectionListState extends State<ConnectionList> {
                                 });
                             }
                           },
-                    child: const Text('Restart daemon'),
+                    child: Text(
+                      group.daemonStopped ? 'Start daemon' : 'Restart daemon',
+                    ),
+                  ),
+                if (group != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: ListenableBuilder(
+                      listenable: state,
+                      builder: (_, _) {
+                        final canManage = group.connected && progress == null;
+                        if (canManage) daemonStatus ??= readStatus(group);
+                        return FutureBuilder<rpc.DaemonLifecycleStatus>(
+                          future: daemonStatus,
+                          builder: (statusContext, snapshot) {
+                            final status = snapshot.data;
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Installation on ${group.profile.label}',
+                                  style: MacosTheme.of(statusContext)
+                                      .typography
+                                      .headline,
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    PushButton(
+                                      controlSize: ControlSize.regular,
+                                      onPressed: canManage
+                                          ? () => changeInstallation(
+                                              context,
+                                              setState,
+                                              group,
+                                              uninstall: false,
+                                            )
+                                          : null,
+                                      child: Text(
+                                        status?.startupRegistered == true
+                                            ? 'Reinstall daemon'
+                                            : 'Install daemon',
+                                      ),
+                                    ),
+                                    PushButton(
+                                      controlSize: ControlSize.regular,
+                                      secondary: true,
+                                      onPressed: canManage
+                                          ? () => changeInstallation(
+                                              context,
+                                              setState,
+                                              group,
+                                              uninstall: true,
+                                            )
+                                          : null,
+                                      child: const Text('Uninstall daemon…'),
+                                    ),
+                                    PushButton(
+                                      controlSize: ControlSize.regular,
+                                      secondary: true,
+                                      onPressed: canManage
+                                          ? () {
+                                              final pending = readStatus(group);
+                                              setState(() {
+                                                daemonStatus = pending;
+                                              });
+                                            }
+                                          : null,
+                                      child: const Text('Refresh status'),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                if (snapshot.connectionState ==
+                                    ConnectionState.waiting)
+                                  const Text('Checking daemon status…')
+                                else if (snapshot.hasError)
+                                  Text(
+                                    'Could not read status: ${snapshot.error}',
+                                  )
+                                else if (status != null) ...[
+                                  if (!group.connected && !group.daemonStopped)
+                                    const Text('Last reported status'),
+                                  _DaemonInstallationStatus(status: status),
+                                ] else
+                                  const Text(
+                                    'Connect to the daemon to manage its installation.',
+                                  ),
+                              ],
+                            );
+                          },
+                        );
+                      },
+                    ),
                   ),
               ]),
             ],
@@ -1559,5 +1773,47 @@ class _ForwardFields {
     leftPort.dispose();
     rightHost.dispose();
     rightPort.dispose();
+  }
+}
+
+class _DaemonInstallationStatus extends StatelessWidget {
+  const _DaemonInstallationStatus({required this.status});
+
+  final rpc.DaemonLifecycleStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final fields = [
+      (
+        'Installed version',
+        status.installed ? status.installedVersion : 'None',
+      ),
+      ('Running version', status.running ? status.runningVersion : 'Stopped'),
+      ('Login startup', status.startupRegistered ? 'Enabled' : 'Disabled'),
+      ('Startup mechanism', status.startupMechanism),
+      if (status.installed)
+        ('Installed executable', status.installedExecutable),
+      if (status.running) ('Running executable', status.runningExecutable),
+      ('Workspace config', status.workspaceConfig),
+      ('Log file', status.logPath),
+      ('Host OS', status.hostOperatingSystem),
+      ('Architecture', status.hostArchitecture),
+    ];
+    return Column(
+      children: [
+        for (final (label, value) in fields)
+          if (value.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 130, child: Text(label)),
+                  Expanded(child: Text(value)),
+                ],
+              ),
+            ),
+      ],
+    );
   }
 }

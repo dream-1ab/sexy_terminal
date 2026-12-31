@@ -1,6 +1,6 @@
 # sexy_terminald
 
-## Platform support and Linux builds
+## Platform support and builds
 
 Build from this crate directory. The Linux release targets below link musl statically, so the resulting executable can run on a matching Linux CPU without a host glibc or musl installation.
 
@@ -9,18 +9,19 @@ Build from this crate directory. The Linux release targets below link musl stati
 | `x86_64-unknown-linux-musl` | 64-bit Intel or AMD | Static Linux executable |
 | `aarch64-unknown-linux-musl` | 64-bit ARM | Static Linux executable |
 | `aarch64-apple-darwin` | Apple Silicon | Native development and test target |
+| `x86_64-pc-windows-gnu` | 64-bit Intel or AMD | Windows executable, also tested under x64 emulation on Windows 11 ARM64 |
 
-Intel macOS, Windows, and other Linux architectures, including 32-bit ARM, have no verified build or runtime coverage here.
+Run `bash flutter/tool/build_daemon.sh` from the repository root to stage Linux, Windows and native macOS builds for Flutter. Native macOS packaging requires macOS. The staged files in `prebuild_binaries/sexy_terminald/` and `flutter/assets/daemon-binaries/` stay out of Git.
 
 For a cross-build from macOS or Linux, install [Zig](https://ziglang.org/download/) and run:
 
 ```sh
 cargo install --locked cargo-zigbuild
-rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-cargo zigbuild --release --locked --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+cargo zigbuild --release --locked --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl --target x86_64-pc-windows-gnu
 ```
 
-The executables are at `target/<target>/release/sexy_terminald`. Copy the one matching the server's `uname -m`. Terminal sessions require a working Linux PTY device (`/dev/ptmx` and `/dev/pts`) and the shell or program configured for each session.
+The executables are at `target/<target>/release/sexy_terminald` or `sexy_terminald.exe` for Windows. On Linux, copy the build matching the server's `uname -m`. Terminal sessions require a working Linux PTY device (`/dev/ptmx` and `/dev/pts`) and the shell or program configured for each session.
 
 `sexy_terminald` is the Rust backend for Sexy Terminal. The session owns the PTY and terminal buffer, including bounded scrollback, and keeps processing output while clients are detached. Clients will render a current screen snapshot and subscribe to subsequent updates.
 
@@ -30,7 +31,7 @@ The daemon owns profile loading, process startup and restart, and the session re
 
 One config file contains all workspace profiles. Each workspace is one frontend window, and its sessions are the tabs in that window. The daemon can run sessions from several workspaces concurrently.
 
-Use `daemon start --config FILE` to select a config file. Omitting the flag uses `$XDG_CONFIG_HOME/sexy_terminald/workspaces.json` or `~/.config/sexy_terminald/workspaces.json`. A missing file at that location is initialized to an empty list. The daemon saves session changes to the file it loaded.
+Use `daemon start --config FILE` to select an existing config file. The default is `~/.config/sexy_terminald/workspaces.json` on Unix and `%APPDATA%\sexy_terminald\workspaces.json` on Windows. An absolute `XDG_CONFIG_HOME` overrides the config directory. A missing default file is initialized to an empty list. The daemon saves session changes to the file it loaded.
 
 ```json
 [
@@ -80,9 +81,34 @@ The daemon runs on the host where the terminal processes execute and keeps sessi
 sexy_terminald daemon start
 sexy_terminald daemon restart
 sexy_terminald daemon stop
+sexy_terminald daemon status
 ```
 
-`daemon start` launches a background process and prints the path to its log file. By default logs go to `$XDG_STATE_HOME/sexy_terminald/daemon.log` or `~/.local/state/sexy_terminald/daemon.log`. `daemon serve --config workspaces.json` runs the same server in the foreground and shows errors during startup. `daemon stop` ends running sessions and cancels pending restarts. `daemon restart` reloads the original profile file and starts its auto-start sessions again. Running processes end when the daemon stops.
+`daemon start` launches a background process and prints the path to its log file. By default logs go to `$XDG_STATE_HOME/sexy_terminald/daemon.log` or `~/.local/state/sexy_terminald/daemon.log` on Unix, and `%LOCALAPPDATA%\sexy_terminald\daemon.log` on Windows. `daemon serve --config workspaces.json` runs the same server in the foreground and shows errors during startup. `daemon stop` ends running sessions and cancels pending restarts. `daemon restart` reloads the original profile file and starts its auto-start sessions again. Running processes end when the daemon stops.
+
+### Start at user login
+
+Run the command on the daemon host as the account that owns the workspace.
+
+| CLI | TerminalDaemon RPC | Effect |
+| --- | --- | --- |
+| `sexy_terminald daemon install` | `InstallDaemon(DaemonInstallRequest)` | Stage the current version, register login startup and start the daemon if stopped. |
+| `sexy_terminald daemon status` | `GetDaemonLifecycleStatus(Empty)` | Report managed and running versions and paths, startup registration, workspace, log, OS and host architecture. |
+| `sexy_terminald daemon uninstall` | `UninstallDaemon(Empty)` | Remove startup registration and stop the daemon and its sessions. Keep binaries, logs and workspace files. |
+
+| Host | Managed binary | Current-user startup |
+| --- | --- | --- |
+| macOS | `~/.local/share/sexy_terminald/bin/<version>/sexy_terminald` | LaunchAgent in `~/Library/LaunchAgents/com.sexyterminal.daemon.plist` |
+| Linux | `~/.local/share/sexy_terminald/bin/<version>/sexy_terminald` | `sexy-terminald.service` in the systemd user manager |
+| Windows | `%LOCALAPPDATA%\sexy_terminald\bin\<version>\sexy_terminald.exe` | Task Scheduler logon task `SexyTerminalDaemon-<SID>` |
+
+On Unix, an absolute `XDG_DATA_HOME` replaces `~/.local/share`. Linux requires a running systemd user manager. Windows requires permission to register tasks for the current user. Starting over Windows SSH uses a separate on-demand task so closing SSH leaves the daemon running. Ordinary `daemon start` does not enable login startup.
+
+Installing while a daemon is running keeps its sessions and workspace open. The new executable takes effect at the next login. To activate it sooner, run `daemon restart` with the new executable when it is safe to end the sessions. To register a custom workspace, start with `--config FILE` before installing. A subsequent `daemon stop` leaves login startup enabled and a reinstall retains the registered workspace.
+
+In status, `installed` means the selected managed binary exists. After uninstall it can still be true while `startupRegistration` and `running` are false. A versioned upload alone never enables login startup.
+
+The CLI also works while stopped. The RPCs require a reachable daemon and return `DaemonLifecycleStatus`. Leave `DaemonInstallRequest.executable` unset to install the serving daemon. If supplied, it must be an absolute path to the same binary or a byte-identical copy on that host. Uninstall replies with the intended stopped state as the server drains active RPCs.
 
 ## CLI client mode
 
