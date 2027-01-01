@@ -23,7 +23,7 @@ cargo zigbuild --release --locked --target x86_64-unknown-linux-musl --target aa
 
 The executables are at `target/<target>/release/sexy_terminald` or `sexy_terminald.exe` for Windows. On Linux, copy the build matching the server's `uname -m`. Terminal sessions require a working Linux PTY device (`/dev/ptmx` and `/dev/pts`) and the shell or program configured for each session.
 
-`sexy_terminald` is the Rust backend for Sexy Terminal. The session owns the PTY and terminal buffer, including bounded scrollback, and keeps processing output while clients are detached. Clients will render a current screen snapshot and subscribe to subsequent updates.
+`sexy_terminald` is the Rust backend for Sexy Terminal. The session owns the PTY and terminal buffer, including bounded scrollback, and keeps processing output while clients are detached. Clients will render a current screen snapshot and subscribe to subsequent updates. Resizing reflows wrapped primary screen lines and scrollback. The alternate screen resizes without reflow so full-screen programs can redraw.
 
 The daemon owns profile loading, process startup and restart, and the session registry. The CLI connects to the daemon over gRPC.
 

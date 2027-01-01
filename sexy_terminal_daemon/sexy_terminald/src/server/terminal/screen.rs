@@ -1,9 +1,29 @@
-use std::sync::Arc;
+mod buffer;
+
+use alacritty_terminal::{grid::Dimensions, index::Line, term::cell::Cell};
+use buffer::ScreenBuffer;
+use std::{num::NonZeroU16, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseMode {
+    None,
+    Press,
+    PressRelease,
+    ButtonMotion,
+    AnyMotion,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseEncoding {
+    Default,
+    Utf8,
+    Sgr,
+}
 
 #[derive(Clone)]
 pub struct ScreenSnapshot {
     pub revision: u64,
-    pub screen: Arc<vt100::Screen>,
+    pub screen: Arc<buffer::Screen>,
 }
 
 #[derive(Clone)]
@@ -19,14 +39,14 @@ pub struct ScreenPatch {
     pub changed_rows: Vec<ChangedRow>,
     /// Zero-based cursor position and visibility after applying the patch.
     pub cursor: Cursor,
-    pub mouse: (vt100::MouseProtocolMode, vt100::MouseProtocolEncoding),
+    pub mouse: (MouseMode, MouseEncoding),
     pub history_drop: usize,
-    pub history_rows: Vec<Arc<[Option<vt100::Cell>]>>,
+    pub history_rows: Vec<Arc<[Cell]>>,
 }
 
 pub struct ChangedRow {
     pub index: u16,
-    pub cells: Arc<[vt100::Cell]>,
+    pub cells: Arc<[Cell]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,79 +55,67 @@ pub struct Cursor {
     pub hidden: bool,
 }
 
-#[derive(Default)]
-pub(crate) struct TerminalReplies(pub Vec<u8>);
-
-impl vt100::Callbacks for TerminalReplies {
-    fn unhandled_csi(
-        &mut self,
-        screen: &mut vt100::Screen,
-        first: Option<u8>,
-        second: Option<u8>,
-        params: &[&[u16]],
-        action: char,
-    ) {
-        if (first, second, action) == (None, None, 'c')
-            && (params.is_empty() || params == [&[0][..]])
-        {
-            // Primary Device Attributes. Advertise the basic VT100 identity.
-            self.0.extend_from_slice(b"\x1b[?1;0c");
-        } else if (first, second, action) == (None, None, 'n') && params == [&[6][..]] {
-            // ConPTY waits for this report before displaying the shell prompt.
-            let (row, col) = screen.cursor_position();
-            self.0.extend_from_slice(
-                format!("\x1b[{};{}R", u32::from(row) + 1, u32::from(col) + 1).as_bytes(),
-            );
-        }
-    }
-}
-
 pub(crate) struct ScreenState {
-    pub parser: vt100::Parser<TerminalReplies>,
+    buffer: ScreenBuffer,
     revision: u64,
-    rows: Vec<Arc<[vt100::Cell]>>,
+    rows: Vec<Arc<[Cell]>>,
     cursor: Cursor,
     alternate: bool,
     dimensions: (u16, u16),
-    mouse: (vt100::MouseProtocolMode, vt100::MouseProtocolEncoding),
+    mouse: (MouseMode, MouseEncoding),
     history: (u64, usize, usize),
 }
 
 impl ScreenState {
-    pub fn new(parser: vt100::Parser<TerminalReplies>) -> Self {
-        let screen = parser.screen();
-        let dimensions = dimensions(screen);
+    pub fn new(rows: NonZeroU16, cols: NonZeroU16, scrollback: usize) -> Self {
+        let buffer = ScreenBuffer::new(rows, cols, scrollback);
+        let grid = buffer.active();
+        let dimensions = (rows.get(), cols.get());
         let rows = (0..dimensions.0)
-            .map(|row| copy_row(screen, row, dimensions.1))
+            .map(|row| Arc::from(&grid[Line(row.into())][..]))
             .collect();
         Self {
             revision: 0,
             rows,
-            cursor: cursor(screen),
-            alternate: screen.alternate_screen(),
+            cursor: buffer.cursor(),
+            alternate: buffer.alternate(),
             dimensions,
-            history: screen.primary_history_position(),
-            mouse: mouse(screen),
-            parser,
+            history: (0, 0, 0),
+            mouse: buffer.mouse(),
+            buffer,
         }
+    }
+
+    pub fn process(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.buffer.process(bytes)
+    }
+
+    pub fn resize(&mut self, rows: NonZeroU16, cols: NonZeroU16) {
+        self.buffer.resize(rows, cols);
+    }
+
+    pub fn application_cursor(&self) -> bool {
+        self.buffer.application_cursor()
     }
 
     pub fn snapshot(&self) -> ScreenSnapshot {
         ScreenSnapshot {
             revision: self.revision,
-            screen: Arc::new(self.parser.screen().clone()),
+            screen: Arc::new(self.buffer.snapshot()),
         }
     }
 
     pub fn update(&mut self) -> Option<ScreenUpdate> {
-        let screen = self.parser.screen();
-        let next_dimensions = dimensions(screen);
-        let next_cursor = cursor(screen);
-        let next_mouse = mouse(screen);
+        let grid = self.buffer.active();
+        let next_dimensions = (grid.screen_lines() as u16, grid.columns() as u16);
+        let next_cursor = self.buffer.cursor();
+        let next_mouse = self.buffer.mouse();
         let mouse_changed = self.mouse != next_mouse;
         self.mouse = next_mouse;
-        let alternate = screen.alternate_screen();
-        let history = screen.primary_history_position();
+        let alternate = self.buffer.alternate();
+        let primary = self.buffer.primary();
+        let (epoch, position) = primary.history_position();
+        let history = (epoch, position, primary.history_size());
         let (epoch, position, retained) = history;
         let (old_epoch, old_position, old_retained) = self.history;
         self.history = history;
@@ -120,7 +128,7 @@ impl ScreenState {
             self.alternate = alternate;
             self.cursor = next_cursor;
             self.rows = (0..next_dimensions.0)
-                .map(|row| copy_row(screen, row, next_dimensions.1))
+                .map(|row| Arc::from(&grid[Line(row.into())][..]))
                 .collect();
             self.revision += 1;
             return Some(ScreenUpdate::Snapshot(self.snapshot()));
@@ -129,13 +137,9 @@ impl ScreenState {
         let mut changed_rows = Vec::new();
         for (index, cached) in self.rows.iter_mut().enumerate() {
             let index = index as u16;
-            if cached.iter().enumerate().any(|(col, cell)| {
-                let current = screen.cell(index, col as u16).unwrap();
-                current != cell
-                    || current.is_wide() != cell.is_wide()
-                    || current.is_wide_continuation() != cell.is_wide_continuation()
-            }) {
-                *cached = copy_row(screen, index, next_dimensions.1);
+            let current = &grid[Line(index.into())][..];
+            if cached.as_ref() != current {
+                *cached = Arc::from(current);
                 changed_rows.push(ChangedRow {
                     index,
                     cells: Arc::clone(cached),
@@ -144,11 +148,8 @@ impl ScreenState {
         }
         let added = (position - old_position).min(retained);
         let history_drop = old_retained.saturating_sub(retained - added);
-        let history_rows = screen
-            .buffer_rows(false)
-            .skip(retained - added)
-            .take(added)
-            .map(|row| row.map(|cell| cell.cloned()).collect())
+        let history_rows = (-(added as i32)..0)
+            .map(|row| Arc::from(&primary[Line(row)][..]))
             .collect();
         if changed_rows.is_empty()
             && self.cursor == next_cursor
@@ -173,24 +174,6 @@ impl ScreenState {
     }
 }
 
-fn dimensions(screen: &vt100::Screen) -> (u16, u16) {
-    let (rows, cols) = screen.size();
-    (rows.get(), cols.get())
-}
-
-fn cursor(screen: &vt100::Screen) -> Cursor {
-    Cursor {
-        position: screen.cursor_position(),
-        hidden: screen.hide_cursor(),
-    }
-}
-
-fn copy_row(screen: &vt100::Screen, row: u16, cols: u16) -> Arc<[vt100::Cell]> {
-    (0..cols)
-        .map(|col| screen.cell(row, col).unwrap().clone())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,38 +182,22 @@ mod tests {
     #[test]
     fn publishes_mouse_mode_changes_without_cell_changes() {
         let size = NonZeroU16::new(4).unwrap();
-        let mut state = ScreenState::new(vt100::Parser::new_with_callbacks(
-            size,
-            size,
-            10,
-            TerminalReplies::default(),
-        ));
-        state.parser.process(b"\x1b[?1002h\x1b[?1006h");
+        let mut state = ScreenState::new(size, size, 10);
+        state.process(b"\x1b[?1002h\x1b[?1006h");
         let Some(ScreenUpdate::Patch(patch)) = state.update() else {
             panic!("expected mouse mode patch");
         };
         assert!(patch.changed_rows.is_empty());
-        assert_eq!(
-            patch.mouse,
-            (
-                vt100::MouseProtocolMode::ButtonMotion,
-                vt100::MouseProtocolEncoding::Sgr
-            )
-        );
+        assert_eq!(patch.mouse, (MouseMode::ButtonMotion, MouseEncoding::Sgr));
     }
 
     #[test]
     fn emits_revisioned_row_and_cursor_patches_and_resets_on_buffer_switch() {
         let size = NonZeroU16::new(4).unwrap();
-        let mut state = ScreenState::new(vt100::Parser::new_with_callbacks(
-            size,
-            size,
-            10,
-            TerminalReplies::default(),
-        ));
+        let mut state = ScreenState::new(size, size, 10);
         assert!(state.update().is_none());
 
-        state.parser.process(b"\x1b[31mX");
+        state.process(b"\x1b[31mX");
         let Some(ScreenUpdate::Patch(patch)) = state.update() else {
             panic!("expected a row patch");
         };
@@ -238,10 +205,15 @@ mod tests {
         assert_eq!(patch.changed_rows.len(), 1);
         assert_eq!(patch.changed_rows[0].index, 0);
         let cell = &patch.changed_rows[0].cells[0];
-        assert_eq!(cell.contents(), "X");
-        assert_eq!(cell.fgcolor(), vt100::Color::Idx(1));
+        assert_eq!(cell.c, 'X');
+        assert_eq!(
+            cell.fg,
+            alacritty_terminal::vte::ansi::Color::Named(
+                alacritty_terminal::vte::ansi::NamedColor::Red
+            )
+        );
 
-        state.parser.process(b"\x1b[2;2H");
+        state.process(b"\x1b[2;2H");
         let Some(ScreenUpdate::Patch(patch)) = state.update() else {
             panic!("expected a cursor patch");
         };
@@ -249,20 +221,71 @@ mod tests {
         assert!(patch.changed_rows.is_empty());
         assert_eq!(patch.cursor.position, (1, 1));
 
-        state.parser.process(b"\x1b[?1049h");
+        state.process(b"\x1b[?1049h");
         let Some(ScreenUpdate::Snapshot(snapshot)) = state.update() else {
             panic!("expected a replacement snapshot");
         };
         assert_eq!(snapshot.revision, 3);
         assert!(snapshot.screen.alternate_screen());
     }
-}
 
-pub(super) fn mouse(
-    screen: &vt100::Screen,
-) -> (vt100::MouseProtocolMode, vt100::MouseProtocolEncoding) {
-    (
-        screen.mouse_protocol_mode(),
-        screen.mouse_protocol_encoding(),
-    )
+    #[test]
+    fn reflow_replaces_primary_history_even_during_alternate_screen() {
+        let rows = NonZeroU16::new(5).unwrap();
+        let wide = NonZeroU16::new(12).unwrap();
+        let narrow = NonZeroU16::new(8).unwrap();
+        let mut state = ScreenState::new(rows, wide, 10);
+        state.process(
+            "history-abc界efgh\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\x1b[?1049h\x1b[Habcdefghijkl"
+                .as_bytes(),
+        );
+        state.update();
+        state.resize(rows, narrow);
+        let Some(ScreenUpdate::Snapshot(snapshot)) = state.update() else {
+            panic!("resize must send a fresh snapshot");
+        };
+        let line = |row: &[Cell]| {
+            row.iter()
+                .map(|cell| cell.c)
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        };
+        let primary: Vec<_> = snapshot.screen.buffer_rows(false).map(line).collect();
+        assert_eq!(&primary[..3], &["history-", "abc界 efg", "h"]);
+        assert_eq!(
+            line(snapshot.screen.active_rows().next().unwrap()),
+            "abcdefgh"
+        );
+        assert!(snapshot.screen.alternate_screen());
+
+        state.resize(rows, wide);
+        let Some(ScreenUpdate::Snapshot(snapshot)) = state.update() else {
+            panic!("growing must replace history again");
+        };
+        let primary: Vec<_> = snapshot.screen.buffer_rows(false).map(line).collect();
+        assert_eq!(&primary[..2], &["history-abc", "界 efgh"]);
+    }
+
+    #[test]
+    fn history_patches_drop_evicted_rows_and_reset_on_clear() {
+        let size = NonZeroU16::new(2).unwrap();
+        let mut state = ScreenState::new(size, size, 2);
+        state.process(b"1\r\n2\r\n3\r\n4");
+        let Some(ScreenUpdate::Patch(first)) = state.update() else {
+            panic!("expected first history patch");
+        };
+        assert_eq!(first.history_rows.len(), 2);
+        state.process(b"\r\n5");
+        let Some(ScreenUpdate::Patch(next)) = state.update() else {
+            panic!("expected history patch at capacity");
+        };
+        assert_eq!(next.history_drop, 1);
+        assert_eq!(next.history_rows[0][0].c, '3');
+        state.process(b"\x1b[3J\r\n6\r\n7");
+        let Some(ScreenUpdate::Snapshot(snapshot)) = state.update() else {
+            panic!("clearing and refilling history must replace cached rows");
+        };
+        assert_eq!(snapshot.screen.primary_history_len(), 2);
+    }
 }

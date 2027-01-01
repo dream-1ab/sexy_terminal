@@ -681,7 +681,7 @@ class _TerminalPaneState extends State<TerminalPane>
                 );
                 final viewport = rpc.Size(
                   cols: (constraints.maxWidth / cell.width).floor().clamp(
-                    1,
+                    2,
                     1024,
                   ),
                   rows: (constraints.maxHeight / cell.height).floor().clamp(

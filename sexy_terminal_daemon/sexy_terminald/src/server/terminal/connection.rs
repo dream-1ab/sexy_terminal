@@ -28,8 +28,10 @@ impl Default for TerminalSize {
         }
     }
 }
-use super::screen::{ScreenSnapshot, ScreenState, ScreenUpdate, TerminalReplies};
+use super::screen::{ScreenSnapshot, ScreenState, ScreenUpdate};
 
+const MIN_COLUMNS: NonZeroU16 =
+    NonZeroU16::new(alacritty_terminal::term::MIN_COLUMNS as u16).unwrap();
 const SCROLLBACK_LINES: usize = 6_000;
 
 use super::input::TerminalCommand;
@@ -107,19 +109,14 @@ impl TerminalConnection<NotStarted> {
                 "Terminal columns must be positive",
             )
         })?;
-        let parser = vt100::Parser::new_with_callbacks(
-            rows,
-            cols,
-            SCROLLBACK_LINES,
-            TerminalReplies::default(),
-        );
+        let cols = cols.max(MIN_COLUMNS);
         let (screen_tx, screen_rx) = broadcast::channel(64);
-        let parser = Arc::new(Mutex::new(ScreenState::new(parser)));
+        let parser = Arc::new(Mutex::new(ScreenState::new(rows, cols, SCROLLBACK_LINES)));
         let pty = portable_pty::native_pty_system();
         let pair = pty
             .openpty(portable_pty::PtySize {
                 rows: terminal_size.nrows,
-                cols: terminal_size.ncols,
+                cols: cols.get(),
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -169,8 +166,7 @@ impl TerminalConnection<NotStarted> {
                         }
                     };
                     let mut parser = parser.lock().unwrap();
-                    parser.parser.process(&buffer[..size]);
-                    let response = std::mem::take(&mut parser.parser.callbacks_mut().0);
+                    let response = parser.process(&buffer[..size]);
                     if !response.is_empty()
                         && replies
                             .try_send(TerminalCommand::ProtocolBytes(response))
@@ -195,12 +191,7 @@ impl TerminalConnection<NotStarted> {
                 }
                 match writer_rx.try_recv() {
                     Ok(input) => {
-                        let application_cursor = input_parser
-                            .lock()
-                            .unwrap()
-                            .parser
-                            .screen()
-                            .application_cursor();
+                        let application_cursor = input_parser.lock().unwrap().application_cursor();
                         if let Err(error) = writer.write_all(&input.into_bytes(application_cursor))
                         {
                             eprintln!("PTY writer for '{terminal_name}' closed: {error}");
@@ -242,7 +233,7 @@ impl TerminalConnection<NotStarted> {
                                 ncols: cols.get(),
                                 nrows: rows.get(),
                             };
-                            parser.parser.set_size(rows, cols);
+                            parser.resize(rows, cols);
                             if let Some(update) = parser.update() {
                                 let _ = screen_tx.send(update);
                             }
@@ -375,6 +366,7 @@ impl TerminalHandle {
                 "Terminal rows and columns must be positive",
             ));
         };
+        let cols = cols.max(MIN_COLUMNS);
         let (reply, result) = oneshot::channel();
         self.control_tx
             .send(ControlCommand::Resize { rows, cols, reply })

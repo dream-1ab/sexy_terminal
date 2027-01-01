@@ -1,9 +1,13 @@
 use super::super::terminal::{
     connection::TerminalHandle,
     input::{Direction, Key, Modifiers, TerminalCommand},
-    screen::{ScreenSnapshot, ScreenUpdate},
+    screen::{MouseEncoding, MouseMode, ScreenSnapshot, ScreenUpdate},
 };
 use crate::rpc::{self, attach_request::Request as Input};
+use alacritty_terminal::{
+    term::cell::{Cell, Flags},
+    vte::ansi::{Color, NamedColor},
+};
 use tokio::sync::{broadcast, mpsc, watch};
 use tonic::Status;
 
@@ -43,7 +47,7 @@ pub(super) async fn attachment(
                             if full_buffers {
                                 for rows in patch.history_rows.chunks(BUFFER_CHUNK_ROWS) {
                                     let rows = rows.iter().map(|cells| rpc::Row {
-                                        index: 0, cells: cells.iter().map(|value| value.as_ref().map_or_else(rpc::Cell::default, cell)).collect(),
+                                        index: 0, cells: cells.iter().map(cell).collect(),
                                     }).collect();
                                     if !send_buffer_chunk(tx, generation, patch.revision, false, rows).await {
                                         return Ok(());
@@ -184,23 +188,8 @@ pub(super) async fn send_snapshot(
         let screen = &value.screen;
         for alternate in [false, true] {
             let mut chunk = Vec::new();
-            let (height, width) = screen.size();
-            let count = usize::from(height.get())
-                + if alternate {
-                    0
-                } else {
-                    screen.primary_history_position().2
-                };
-            let mut buffer = screen.buffer_rows(alternate);
-            for index in 0..count {
-                let cells = buffer.next().map_or_else(
-                    || vec![rpc::Cell::default(); usize::from(width.get())],
-                    |cells| {
-                        cells
-                            .map(|value| value.map_or_else(rpc::Cell::default, cell))
-                            .collect()
-                    },
-                );
+            for (index, row) in screen.buffer_rows(alternate).enumerate() {
+                let cells = row.iter().map(cell).collect();
                 chunk.push(rpc::Row {
                     index: index as u32,
                     cells,
@@ -225,21 +214,17 @@ pub(super) async fn send_snapshot(
             }
         }
         update.rows.clear();
-        update.retained_history_rows = Some(screen.primary_history_position().2 as u32);
-        update.primary_cursor = Some(cursor(
-            screen.buffer_cursor(false),
-            screen.hide_cursor() && !screen.alternate_screen(),
-        ));
-        update.alternate_cursor = Some(cursor(
-            screen.buffer_cursor(true),
-            screen.hide_cursor() && screen.alternate_screen(),
-        ));
+        update.retained_history_rows = Some(screen.primary_history_len() as u32);
+        let primary = screen.cursor(false);
+        let alternate = screen.cursor(true);
+        update.primary_cursor = Some(cursor(primary.position, primary.hidden));
+        update.alternate_cursor = Some(cursor(alternate.position, alternate.hidden));
     }
     tx.send(Ok(update)).await.is_ok()
 }
 
-fn mouse_mode(mode: vt100::MouseProtocolMode) -> i32 {
-    use vt100::MouseProtocolMode::*;
+fn mouse_mode(mode: MouseMode) -> i32 {
+    use MouseMode::*;
     match mode {
         None => rpc::MouseMode::MouseOff,
         Press => rpc::MouseMode::MousePress,
@@ -250,8 +235,8 @@ fn mouse_mode(mode: vt100::MouseProtocolMode) -> i32 {
     .into()
 }
 
-fn mouse_encoding(encoding: vt100::MouseProtocolEncoding) -> i32 {
-    use vt100::MouseProtocolEncoding::*;
+fn mouse_encoding(encoding: MouseEncoding) -> i32 {
+    use MouseEncoding::*;
     match encoding {
         Default => rpc::MouseEncoding::MouseLegacy,
         Utf8 => rpc::MouseEncoding::MouseUtf8,
@@ -263,6 +248,8 @@ fn mouse_encoding(encoding: vt100::MouseProtocolEncoding) -> i32 {
 fn snapshot(generation: u64, value: ScreenSnapshot) -> rpc::ScreenUpdate {
     let screen = value.screen;
     let (rows, cols) = screen.size();
+    let position = screen.cursor(screen.alternate_screen());
+    let mouse = screen.mouse();
     rpc::ScreenUpdate {
         generation,
         revision: value.revision,
@@ -271,43 +258,53 @@ fn snapshot(generation: u64, value: ScreenSnapshot) -> rpc::ScreenUpdate {
             rows: rows.get().into(),
             cols: cols.get().into(),
         }),
-        rows: (0..rows.get())
-            .map(|row| rpc::Row {
-                index: row.into(),
-                cells: (0..cols.get())
-                    .filter_map(|col| screen.cell(row, col))
-                    .map(cell)
-                    .collect(),
+        rows: screen
+            .active_rows()
+            .enumerate()
+            .map(|(index, row)| rpc::Row {
+                index: index as u32,
+                cells: row.iter().map(cell).collect(),
             })
             .collect(),
-        cursor: Some(cursor(screen.cursor_position(), screen.hide_cursor())),
+        cursor: Some(cursor(position.position, position.hidden)),
         alternate_screen: screen.alternate_screen(),
-        mouse_mode: mouse_mode(screen.mouse_protocol_mode()),
-        mouse_encoding: mouse_encoding(screen.mouse_protocol_encoding()),
+        mouse_mode: mouse_mode(mouse.0),
+        mouse_encoding: mouse_encoding(mouse.1),
         ..Default::default()
     }
 }
 
-pub(super) fn cell(value: &vt100::Cell) -> rpc::Cell {
+pub(super) fn cell(value: &Cell) -> rpc::Cell {
+    let continuation = value.flags.contains(Flags::WIDE_CHAR_SPACER);
+    let mut text = String::new();
+    if !continuation && !value.flags.contains(Flags::HIDDEN) {
+        if value.c != ' ' || value.zerowidth().is_some() {
+            text.push(value.c);
+        }
+        if let Some(combining) = value.zerowidth() {
+            text.extend(combining);
+        }
+    }
     rpc::Cell {
-        text: value.contents().into(),
-        foreground: color(value.fgcolor()),
-        background: color(value.bgcolor()),
-        bold: value.bold(),
-        italic: value.italic(),
-        underline: value.underline(),
-        inverse: value.inverse(),
-        wide: value.is_wide(),
-        continuation: value.is_wide_continuation(),
+        text,
+        foreground: color(value.fg),
+        background: color(value.bg),
+        bold: value.flags.contains(Flags::BOLD),
+        italic: value.flags.contains(Flags::ITALIC),
+        underline: value.flags.intersects(Flags::ALL_UNDERLINES),
+        inverse: value.flags.contains(Flags::INVERSE),
+        wide: value.flags.contains(Flags::WIDE_CHAR),
+        continuation,
     }
 }
 
-fn color(value: vt100::Color) -> Option<rpc::Color> {
+fn color(value: Color) -> Option<rpc::Color> {
     use rpc::color::Value;
     let value = match value {
-        vt100::Color::Default => return None,
-        vt100::Color::Idx(index) => Value::Indexed(index.into()),
-        vt100::Color::Rgb(r, g, b) => Value::Rgb(u32::from_be_bytes([0, r, g, b])),
+        Color::Named(name) if name <= NamedColor::BrightWhite => Value::Indexed(name as u32),
+        Color::Named(_) => return None,
+        Color::Indexed(index) => Value::Indexed(index.into()),
+        Color::Spec(rgb) => Value::Rgb(u32::from_be_bytes([0, rgb.r, rgb.g, rgb.b])),
     };
     Some(rpc::Color { value: Some(value) })
 }

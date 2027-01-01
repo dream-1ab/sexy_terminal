@@ -23,8 +23,6 @@ Setup uses the executable's `relay` command to check gRPC and starts a stopped d
 
 - If Windows OpenSSH cannot upload the binary, copy the matching `sexy_terminald-windows-x86_64.exe` to the managed path above, rename it to `sexy_terminald.exe`, and verify its version with `--version`.
 
-- Resizing a terminal pane does not rewrap existing terminal output or scrollback. Narrowing the pane can clip the ends of existing lines, and widening it cannot restore clipped text.
-
 ## Development
 
 From `frontend/desktop/`, run `fvm flutter pub get`, `fvm flutter run -d macos`, and `fvm flutter test`. To regenerate Dart gRPC bindings, install `protoc` and activate Dart's `protoc_plugin`. From the repository root run:

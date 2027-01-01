@@ -275,7 +275,7 @@ impl TerminalDaemon for Daemon {
                 .ok_or_else(|| Status::invalid_argument("Session is required"))?,
         )?;
         let handle = self.workspaces.scrollback_handle(&key).await?;
-        let mut screen = (*handle.snapshot().screen).clone();
+        let screen = handle.snapshot().screen;
         let total = screen.scrollback_len() as u32;
         let offset = request.offset.min(total);
         let limit = if request.limit == 0 {
@@ -284,23 +284,14 @@ impl TerminalDaemon for Daemon {
             request.limit.min(100)
         };
         let count = limit.min(total - offset);
-        let (height, cols) = screen.size();
-        let mut rows = Vec::with_capacity(count as usize);
-        let mut remaining = count;
-        while remaining > 0 {
-            screen.set_scrollback((offset + remaining) as usize);
-            let visible = remaining.min(u32::from(height.get()));
-            for row in 0..visible as u16 {
-                rows.push(rpc::Row {
-                    index: rows.len() as u32,
-                    cells: (0..cols.get())
-                        .filter_map(|col| screen.cell(row, col))
-                        .map(cell)
-                        .collect(),
-                });
-            }
-            remaining -= visible;
-        }
+        let rows = screen
+            .scrollback(offset as usize, count as usize)
+            .enumerate()
+            .map(|(index, row)| rpc::Row {
+                index: index as u32,
+                cells: row.iter().map(cell).collect(),
+            })
+            .collect();
         Ok(Response::new(rpc::ScrollbackPage {
             rows,
             total_rows: total,
@@ -346,7 +337,7 @@ impl TerminalDaemon for Daemon {
 #[cfg(all(test, unix))]
 mod tests {
     use super::super::{
-        terminal::screen::ScreenSnapshot,
+        terminal::screen::ScreenState,
         workspaces::{Workspaces, encode_metadata},
     };
     use super::*;
@@ -495,21 +486,11 @@ mod tests {
     async fn full_snapshot_contains_primary_history_while_alternate_is_active() {
         let rows = std::num::NonZeroU16::new(2).unwrap();
         let cols = std::num::NonZeroU16::new(12).unwrap();
-        let mut parser = vt100::Parser::new(rows, cols, 10);
-        parser.process(b"old\r\nprimary\r\nlive\x1b[?1049h\x1b[Halternate");
+        let mut screen = ScreenState::new(rows, cols, 10);
+        screen.process(b"old\r\nprimary\r\nlive\x1b[?1049h\x1b[Halternate");
+        screen.update();
         let (tx, mut rx) = mpsc::channel(8);
-        assert!(
-            send_snapshot(
-                &tx,
-                1,
-                ScreenSnapshot {
-                    revision: 8,
-                    screen: Arc::new(parser.screen().clone()),
-                },
-                true
-            )
-            .await
-        );
+        assert!(send_snapshot(&tx, 1, screen.snapshot(), true).await);
         let primary = rx.recv().await.unwrap().unwrap().buffer_chunk.unwrap();
         let alternate = rx.recv().await.unwrap().unwrap().buffer_chunk.unwrap();
         let final_update = rx.recv().await.unwrap().unwrap();
@@ -528,7 +509,7 @@ mod tests {
         assert_eq!(line(&alternate.rows[0]), "alternate");
         assert!(final_update.alternate_screen);
         assert_eq!(final_update.retained_history_rows, Some(1));
-        assert_eq!(final_update.revision, 8);
+        assert_eq!(final_update.revision, 1);
     }
 
     #[tokio::test]
