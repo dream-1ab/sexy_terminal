@@ -43,11 +43,10 @@ async fn query() -> Reading {
     let output = run(executable).await;
     #[cfg(target_os = "linux")]
     let (executable, output) = {
-        const WSL_SMI: &str = "/usr/lib/wsl/lib/nvidia-smi";
         if matches!(&output, Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound)
-            && std::path::Path::new(WSL_SMI).is_file()
+            && let Some(wsl_smi) = crate::platform::linux::wsl_nvidia_smi()
         {
-            (WSL_SMI, run(WSL_SMI).await)
+            (wsl_smi, run(wsl_smi).await)
         } else {
             (executable, output)
         }
@@ -178,5 +177,32 @@ mod tests {
         assert_eq!(metrics.devices[1].power_watts, None);
         assert_eq!(metrics.devices[1].fan_speed_percent, None);
         assert_eq!(metrics.devices[2].fan_speed_percent, Some(0.0));
+    }
+}
+
+pub(super) struct NvidiaSmiSampler;
+
+#[tonic::async_trait]
+impl super::GpuSampler for NvidiaSmiSampler {
+    async fn inventory(&self) -> Option<rpc::GpuInventory> {
+        Some(rpc::GpuInventory {
+            devices: metrics()
+                .await
+                .ok()?
+                .devices
+                .into_iter()
+                .map(|device| rpc::GpuInfo {
+                    id: device.id,
+                    model: Some(device.name),
+                    vendor: Some("NVIDIA".into()),
+                    memory_bytes: device.memory_total_bytes,
+                    unified_memory: None,
+                })
+                .collect(),
+        })
+    }
+
+    async fn sample(&self) -> Result<rpc::GpuMetrics, rpc::GpuDiagnostic> {
+        metrics().await
     }
 }

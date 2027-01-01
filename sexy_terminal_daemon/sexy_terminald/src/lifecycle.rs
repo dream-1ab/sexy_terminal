@@ -18,33 +18,27 @@ use tokio::{
 
 use crate::{ADDRESS, Result, VERSION, client, rpc};
 
-mod paths;
+pub(crate) mod paths;
 pub(crate) use paths::{prepare_log, workspace_config};
 #[cfg(test)]
 mod tests;
 
 #[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux::SystemdUser as Platform;
+use crate::platform::linux::startup::SystemdUser as Platform;
 #[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos::LaunchAgent as Platform;
+use crate::platform::macos::startup::LaunchAgent as Platform;
 #[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-use windows::ScheduledTask as Platform;
+use crate::platform::windows::startup::ScheduledTask as Platform;
 
 pub(crate) fn host_architecture() -> String {
     #[cfg(windows)]
-    if let Some(architecture) = windows::native_architecture() {
+    if let Some(architecture) = crate::platform::windows::startup::native_architecture() {
         return architecture.into();
     }
     sysinfo::System::cpu_arch()
 }
 
-trait Startup {
+pub(crate) trait Startup {
     const MECHANISM: &'static str;
     async fn registered() -> Result<bool>;
     async fn register(
@@ -325,48 +319,12 @@ fn stage_binary(current: &Path, source: Option<&Path>, target: &Path) -> Result<
     Ok(())
 }
 
-fn write_file(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_file(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path.parent().expect("managed files have a directory");
     fs::create_dir_all(parent)?;
     let mut file = NamedTempFile::new_in(parent)?;
     file.write_all(data)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|err| err.error)?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn remove_file(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
-#[cfg(unix)]
-async fn run(command: &mut tokio::process::Command) -> Result<std::process::Output> {
-    let name = command
-        .as_std()
-        .get_program()
-        .to_string_lossy()
-        .into_owned();
-    let output = timeout(Duration::from_secs(12), command.kill_on_drop(true).output())
-        .await
-        .map_err(|_| format!("{name} timed out"))??;
-    Ok(output)
-}
-
-#[cfg(unix)]
-async fn checked(command: &mut tokio::process::Command) -> Result<()> {
-    let output = run(command).await?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} failed ({}): {}",
-            command.as_std().get_program().to_string_lossy(),
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
     Ok(())
 }

@@ -10,16 +10,11 @@ use crate::{ADDRESS, Result, rpc};
 use super::connect;
 
 #[cfg(unix)]
-mod posix;
+use crate::platform::unix::background::PosixLaunch as PlatformLaunch;
 #[cfg(windows)]
-mod windows;
+use crate::platform::windows::background::WindowsLaunch as PlatformLaunch;
 
-#[cfg(unix)]
-use posix::PosixLaunch as PlatformLaunch;
-#[cfg(windows)]
-use windows::WindowsLaunch as PlatformLaunch;
-
-trait BackgroundLaunch: Sized {
+pub(crate) trait BackgroundLaunch: Sized {
     async fn start(executable: &Path, profile: Option<&Path>, log: &Path) -> Result<Self>;
 
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {

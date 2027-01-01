@@ -11,7 +11,7 @@ Build from this crate directory. The Linux release targets below link musl stati
 | `aarch64-apple-darwin` | Apple Silicon | Native development and test target |
 | `x86_64-pc-windows-gnu` | 64-bit Intel or AMD | Windows executable, also tested under x64 emulation on Windows 11 ARM64 |
 
-Run `bash flutter/tool/build_daemon.sh` from the repository root to stage Linux, Windows and native macOS builds for Flutter. Native macOS packaging requires macOS. The staged files in `prebuild_binaries/sexy_terminald/` and `flutter/assets/daemon-binaries/` stay out of Git.
+Run `bash frontend/desktop/tool/build_daemon.sh` from the repository root to stage Linux, Windows and native macOS builds for Flutter. Native macOS packaging requires macOS. The staged files in `prebuild_binaries/sexy_terminald/` and `frontend/desktop/assets/daemon-binaries/` stay out of Git.
 
 For a cross-build from macOS or Linux, install [Zig](https://ziglang.org/download/) and run:
 

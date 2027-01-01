@@ -82,18 +82,11 @@ fn metadata(value: std::fs::Metadata) -> rpc::FileMetadata {
         };
         i64::try_from(millis).ok()
     });
-    #[cfg(unix)]
-    let unix_mode = {
-        use std::os::unix::fs::PermissionsExt;
-        Some(value.permissions().mode() & 0o7777)
-    };
-    #[cfg(not(unix))]
-    let unix_mode = None;
     rpc::FileMetadata {
         kind: kind.into(),
         size: value.len(),
         modified_unix_ms,
-        unix_mode,
+        unix_mode: crate::platform::unix_mode(&value),
     }
 }
 
@@ -212,10 +205,12 @@ impl FileSystem for Filesystem {
         if request.no_replace {
             let source = source.to_path_buf();
             let destination = destination.to_path_buf();
-            tokio::task::spawn_blocking(move || copy::move_exclusive(&source, &destination))
-                .await
-                .map_err(|error| Status::internal(error.to_string()))?
-                .map_err(status)?;
+            tokio::task::spawn_blocking(move || {
+                crate::platform::move_exclusive(&source, &destination)
+            })
+            .await
+            .map_err(|error| Status::internal(error.to_string()))?
+            .map_err(status)?;
         } else {
             fs::rename(source, destination).await.map_err(status)?;
         }
@@ -239,17 +234,7 @@ impl FileSystem for Filesystem {
                 fs::remove_dir(path).await
             }
         } else {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::FileTypeExt;
-                if kind.is_symlink_dir() {
-                    fs::remove_dir(path).await
-                } else {
-                    fs::remove_file(path).await
-                }
-            }
-            #[cfg(not(windows))]
-            fs::remove_file(path).await
+            crate::platform::remove_non_directory(path, kind).await
         }
         .map_err(status)?;
         Ok(Response::new(rpc::MutationResponse {}))

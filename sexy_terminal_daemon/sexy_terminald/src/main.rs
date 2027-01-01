@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 mod client;
 mod lifecycle;
-#[cfg(windows)]
-mod scheduler;
+mod platform;
+mod profiles;
 mod server;
 
 mod rpc {

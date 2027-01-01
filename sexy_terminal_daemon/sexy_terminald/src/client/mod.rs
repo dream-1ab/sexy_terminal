@@ -1,4 +1,4 @@
-mod background;
+pub(crate) mod background;
 mod monitoring;
 pub(crate) mod relay;
 pub(crate) mod tui;

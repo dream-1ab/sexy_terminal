@@ -1,0 +1,6 @@
+analyzer:
+  exclude:
+    - build/**
+    - lib/transport/bridge/**
+    - android/**
+    - ios/**

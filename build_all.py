@@ -2,7 +2,9 @@
 """Build and package sexy_terminal from an Apple Silicon Mac."""
 import argparse
 import base64
+from datetime import datetime
 import hashlib
+import json
 import os
 from pathlib import Path, PureWindowsPath
 import platform
@@ -10,14 +12,15 @@ import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
 import uuid
 import zipfile
 
+from frontend.desktop.tool.daemon_version import MANIFEST, release_metadata
+
 ROOT = Path(__file__).resolve().parent
 DAEMON = ROOT / "sexy_terminal_daemon/sexy_terminald"
-DESKTOP = ROOT / "flutter"
-MOBILE = ROOT / "flutter_mobile"
+DESKTOP = ROOT / "frontend/desktop"
+MOBILE = ROOT / "frontend/mobile"
 RELEASES = ROOT / "prebuild_binaries/releases"
 ASSETS = DESKTOP / "assets/daemon-binaries"
 BINARIES = (
@@ -40,21 +43,22 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def daemon_version():
-    version = tomllib.loads((DAEMON / "Cargo.toml").read_text())["package"]["version"]
-    locked = next(
-        package["version"]
-        for package in tomllib.loads((DAEMON / "Cargo.lock").read_text())["package"]
-        if package["name"] == "sexy_terminald"
-    )
-    client = re.search(r"daemonVersion = '([^']+)'", (DESKTOP / "lib/daemon/daemon_binaries.dart").read_text())
-    if locked != version or not client or client.group(1) != version:
-        raise SystemExit("Daemon versions differ in Cargo.toml, Cargo.lock or Flutter.")
-    return version
-
-
 def powershell_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
+
+
+def find_zig():
+    if executable := shutil.which("zig"):
+        return Path(executable)
+    for directory in (
+        Path.home() / ".local/bin",
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+        Path("/private/tmp/reminal-zig-0152/ziglang"),
+    ):
+        if executable := shutil.which("zig", path=str(directory)):
+            return Path(executable)
+    return None
 
 
 def build_windows(args, staging, version):
@@ -74,9 +78,9 @@ $share = {literals['share']}
 $destination = {literals['destination']}
 $sdk = {literals['sdk']}
 if (!(Test-Path -LiteralPath $sdk)) {{ throw "Flutter SDK missing at $sdk" }}
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$share\\flutter\\tool\\sync_windows_source.ps1" -Source $share -Destination $destination
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$share\\frontend\\desktop\\tool\\sync_windows_source.ps1" -Source $share -Destination $destination
 if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}
-Set-Location -LiteralPath "$destination\\flutter"
+Set-Location -LiteralPath "$destination\\frontend\\desktop"
 $env:PUB_HOSTED_URL = 'https://pub.dev'
 & $sdk pub get --enforce-lockfile
 if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}
@@ -162,25 +166,38 @@ def main():
     ndk = args.android_ndk or (ndks[-1] if ndks else None)
     if not flutter.is_file() or not ndk or not (ndk / "toolchains/llvm/prebuilt").is_dir():
         parser.error("Set --flutter and --android-ndk to the installed SDK and NDK.")
-    for command in ("cargo", "cargo-zigbuild", "zig", "orb", "ssh", "xcodebuild"):
+    zig = find_zig()
+    if zig is None:
+        parser.error("Zig was not found. Install it once with 'brew install zig'.")
+    for command in ("cargo", "cargo-zigbuild", "orb", "ssh", "xcodebuild"):
         if not shutil.which(command):
             parser.error(f"{command} is required on PATH.")
     # Both committed Flutter lockfiles use pub.dev. Match them even if the
     # host's interactive shell uses a different package mirror.
     env = dict(os.environ, ANDROID_NDK_HOME=str(ndk.resolve()),
                ANDROID_HOME=str(sdk.resolve()), PUB_HOSTED_URL="https://pub.dev")
-    version = daemon_version()
+    env["PATH"] = os.pathsep.join((str(zig.parent), os.environ.get("PATH", "")))
+    bundled_zig_lib = zig.parent / "lib"
+    if (bundled_zig_lib / "std/std.zig").is_file():
+        env.setdefault("ZIG_LIB_DIR", str(bundled_zig_lib))
+    metadata = release_metadata()
+    version = metadata["version"]
     destination = RELEASES / version
     if destination.exists():
-        parser.error(f"{destination} already exists. Move it aside before rebuilding this version.")
+        destination /= datetime.now().strftime("build-%Y%m%d-%H%M%S-%f")
     RELEASES.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{version}-", dir=RELEASES) as temp:
         staging = Path(temp)
         run("cargo", "test", "--locked", cwd=DAEMON)
-        run("bash", "flutter/tool/build_daemon.sh", env=env)
+        run("bash", "frontend/desktop/tool/build_daemon.sh", env=env)
         daemons = staging / "daemon"
         daemons.mkdir()
-        expected = {}
+        source_manifest = ROOT / "prebuild_binaries/sexy_terminald" / MANIFEST
+        manifest = source_manifest.read_bytes()
+        if json.loads(manifest) != metadata or (ASSETS / MANIFEST).read_bytes() != manifest:
+            raise RuntimeError("Staged daemon manifests differ from the release metadata.")
+        shutil.copy2(source_manifest, daemons / MANIFEST)
+        expected = {MANIFEST: digest(manifest)}
         for name in BINARIES:
             source = ROOT / "prebuild_binaries/sexy_terminald" / name
             checksum = digest(source.read_bytes())

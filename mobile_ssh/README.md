@@ -1,6 +1,6 @@
 # Sexy terminal SSH bridge
 
-The desktop app uses system OpenSSH. The mobile adapter uses russh through the generated Flutter Rust Bridge bindings in `flutter_mobile/lib/src/bridge`. Both implement the shared transporter and command-channel contracts in `packages/sexy_terminal_core`.
+The desktop app uses system OpenSSH. The mobile adapter uses russh through the generated Flutter Rust Bridge bindings in `frontend/mobile/lib/transport/bridge`. Both implement the shared transporter and command-channel contracts in `frontend/desktop/lib/transport/transporter.dart`.
 
 An SSH command channel exposes separate stdout and stderr streams, binary stdin, an input half-close, a remote exit status, and abort. The in-app transporter authenticates with a private key and verifies the server against a supplied OpenSSH SHA-256 fingerprint. Supply the key through the credential callback and obtain the server fingerprint through a trusted channel. Closing the transporter closes its command channels and SSH session.
 
@@ -39,15 +39,15 @@ From the repository root, regenerate bindings using `flutter_rust_bridge_codegen
 export PATH="$PWD/.fvm/flutter_sdk/bin:$PATH"
 flutter_rust_bridge_codegen generate \
   --rust-root mobile_ssh --rust-input crate::api \
-  --dart-root flutter_mobile --dart-output flutter_mobile/lib/src/bridge \
+  --dart-root frontend/mobile --dart-output frontend/mobile/lib/transport/bridge \
   --no-web --no-deps-check
 ```
 
-From `flutter_mobile/`, run the probe against an SSH host that permits remote command execution. It checks SSH authentication, a binary round trip, separate stderr, and the remote exit code.
+From `frontend/mobile/`, run the probe against an SSH host that permits remote command execution. It checks SSH authentication, a binary round trip, separate stderr, and the remote exit code.
 
 ```sh
 fvm dart run tool/ssh_probe.dart \
-  ../mobile_ssh/target/debug/libsexy_terminal_ssh.dylib \
+  ../../mobile_ssh/target/debug/libsexy_terminal_ssh.dylib \
   HOST PORT USER KEY_FILE HOST_FINGERPRINT
 ```
 

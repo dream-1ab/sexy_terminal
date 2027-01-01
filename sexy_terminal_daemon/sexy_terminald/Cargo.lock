@@ -1668,7 +1668,7 @@ dependencies = [
 
 [[package]]
 name = "sexy_terminald"
-version = "0.2.23"
+version = "0.2.26"
 dependencies = [
  "alacritty_terminal",
  "arc-swap",
