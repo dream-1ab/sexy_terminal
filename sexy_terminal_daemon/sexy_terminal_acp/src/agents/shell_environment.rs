@@ -34,8 +34,15 @@ async fn capture_shell() -> io::Result<AgentEnvironment> {
 #[cfg(unix)]
 fn shell_command(output: &Path) -> Command {
     let mut command = Command::new("/bin/bash");
+    // macOS installations commonly configure PATH in a login profile.
+    let shell_flags = if cfg!(target_os = "macos") {
+        "-ilc"
+    } else {
+        "-ic"
+    };
+    // Bash command -p can replace the child PATH on macOS.
     command
-        .args(["-ic", "command -p env -0 > \"$1\"", "bash"])
+        .args([shell_flags, "/usr/bin/env -0 > \"$1\"", "bash"])
         .arg(output);
     command
 }

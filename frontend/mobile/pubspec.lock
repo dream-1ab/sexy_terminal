@@ -770,7 +770,7 @@ packages:
       path: "../desktop"
       relative: true
     source: path
-    version: "0.2.36+236"
+    version: "0.2.46+246"
   sky_engine:
     dependency: transitive
     description: flutter

@@ -1,6 +1,6 @@
 [package]
 name = "sexy_terminald"
-version = "0.2.44"
+version = "0.2.46"
 edition = "2024"
 
 [dependencies]
