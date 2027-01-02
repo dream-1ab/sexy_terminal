@@ -37,11 +37,7 @@ Sexy Terminal is a native Flutter terminal for local and remote work. Open proje
 
 ## Usage
 
-Run `python3 build_all.py` on the Apple Silicon build Mac to create a local release. The command requires Python 3.11+, the FVM Flutter SDK, Rust with the daemon and Android targets, Zig and `cargo-zigbuild`, Xcode, and the Android SDK and NDK. It uses OrbStack Ubuntu for Linux daemon checks and a Windows x64 Flutter SDK and Visual Studio in the Parallels guest. The Windows guest needs to be reachable over SSH and have the repository mounted as a shared folder. Run `python3 build_all.py --help` to override the machine names and SDK paths.
-
-The daemon version in `sexy_terminal_daemon/sexy_terminald/Cargo.toml` also sets the app version for macOS, Windows, and Android. Run `python3 frontend/desktop/tool/build_daemon.py` before building Flutter directly. It stages the daemon binaries, generates their manifest, and synchronizes both Flutter pubspecs. The shared build number is `major * 10000 + minor * 100 + patch`.
-
-The command runs tests and stages the daemon executables, macOS and Windows archives, Android APK, and SHA-256 checksums under `prebuild_binaries/releases/<daemon-version>/`. Rebuilding the same version places the new artifacts in a timestamped subfolder so the previous build remains available. Artifacts are staged only after verification. Release distribution is manual. The Android APK uses the current debug signing configuration, and the script does not notarize the macOS app.
+Run `python3 build_all.py` on an Apple Silicon Mac to build local releases. See [BUILD.md](BUILD.md) for platform targets, build environments, and release artifacts.
 
 See [USAGE.md](USAGE.md) for workspace profiles, terminal sessions, and startup command examples.
 

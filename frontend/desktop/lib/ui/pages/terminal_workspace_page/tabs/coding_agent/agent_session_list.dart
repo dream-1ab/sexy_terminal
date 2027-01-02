@@ -101,16 +101,12 @@ class _AgentSessionListState extends State<_AgentSessionList> {
   Future<List<rpc.AgentSessionInfo>> _listAgentSessions(String agentId) async {
     final sessions = <String, rpc.AgentSessionInfo>{};
     final cursors = <String>{};
-    final elapsed = Stopwatch()..start();
+    final pageOptions = CallOptions(timeout: const Duration(seconds: 20));
     String? cursor;
     do {
-      final remaining = const Duration(seconds: 5) - elapsed.elapsed;
-      if (remaining <= Duration.zero) {
-        throw GrpcError.deadlineExceeded('Agent session listing timed out');
-      }
       final page = await _client.listAgentSessions(
         rpc.ListAgentSessionsRequest(agentId: agentId, cursor: cursor),
-        options: CallOptions(timeout: remaining),
+        options: pageOptions,
       );
       for (final item in page.sessions) {
         if (item.hasSession()) sessions[item.session.sessionId] = item;
