@@ -3,7 +3,10 @@ use super::terminal::{
     session::TerminalSession,
 };
 use crate::{
-    profiles::{self, Metadata, RestartPolicy, SessionProfile, WorkspaceProfile},
+    profiles::{
+        self, AgentSessionProfile, Metadata, RestartPolicy, SessionProfile, WorkspaceProfile,
+        WorkspaceSessionProfile,
+    },
     rpc,
 };
 use std::{
@@ -17,6 +20,7 @@ use tonic::Status;
 #[derive(Default)]
 struct Registry {
     entries: BTreeMap<(String, String), Entry>,
+    agents: BTreeMap<String, (String, AgentSessionProfile)>,
     workspaces: BTreeMap<String, Metadata>,
 }
 
@@ -52,27 +56,30 @@ fn registry(
     workspaces: Vec<WorkspaceProfile>,
     changes: &watch::Sender<rpc::ChangeNotice>,
 ) -> Registry {
-    let metadata = workspaces
-        .iter()
-        .map(|profile| (profile.name.clone(), profile.metadata.clone()))
-        .collect();
-    let entries = workspaces
-        .into_iter()
-        .flat_map(|workspace| {
-            workspace.sessions.into_iter().map(move |profile| {
-                let key = (workspace.name.clone(), profile.name.clone());
-                let mut entry = Entry::new(profile);
-                if entry.profile.auto_start {
-                    entry.start(changes);
+    let mut registry = Registry::default();
+    for workspace in workspaces {
+        for profile in workspace.sessions {
+            match profile {
+                WorkspaceSessionProfile::Terminal(profile) => {
+                    let key = (workspace.name.clone(), profile.name.clone());
+                    let mut entry = Entry::new(profile);
+                    if entry.profile.auto_start {
+                        entry.start(changes);
+                    }
+                    registry.entries.insert(key, entry);
                 }
-                (key, entry)
-            })
-        })
-        .collect();
-    Registry {
-        entries,
-        workspaces: metadata,
+                WorkspaceSessionProfile::Agent(profile) => {
+                    registry
+                        .agents
+                        .insert(profile.id.clone(), (workspace.name.clone(), profile));
+                }
+            }
+        }
+        registry
+            .workspaces
+            .insert(workspace.name, workspace.metadata);
     }
+    registry
 }
 
 pub(super) fn session_key(session: rpc::SessionRef) -> Result<(String, String), Status> {
@@ -148,7 +155,14 @@ impl Registry {
                 .get_mut(workspace)
                 .expect("Session workspace exists")
                 .sessions
-                .push(entry.profile.clone());
+                .push(WorkspaceSessionProfile::Terminal(entry.profile.clone()));
+        }
+        for (workspace, profile) in self.agents.values() {
+            profiles
+                .get_mut(workspace)
+                .expect("Agent workspace exists")
+                .sessions
+                .push(WorkspaceSessionProfile::Agent(profile.clone()));
         }
         profiles
     }
@@ -164,6 +178,23 @@ fn notify_change(
         notice.workspace = workspace.map(str::to_owned);
         notice.session = session.map(str::to_owned);
     });
+}
+
+#[derive(Default)]
+pub(super) struct WorkspaceEdit {
+    stopped: Vec<TerminalSession>,
+}
+
+impl WorkspaceEdit {
+    pub(super) async fn join(self) -> Result<(), Status> {
+        for session in self.stopped {
+            session
+                .join()
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct Workspaces {
@@ -247,7 +278,7 @@ impl Workspaces {
         &self,
         old: Option<String>,
         new: Option<String>,
-    ) -> Result<(), Status> {
+    ) -> Result<WorkspaceEdit, Status> {
         let new = new.map(|name| name.trim().to_owned());
         if new.as_ref().is_some_and(|name| {
             name.is_empty() || name.contains('/') || name.chars().any(char::is_control)
@@ -264,7 +295,7 @@ impl Workspaces {
             return Err(Status::not_found("Unknown workspace"));
         }
         if old == new {
-            return Ok(());
+            return Ok(WorkspaceEdit::default());
         }
         if new
             .as_ref()
@@ -284,7 +315,7 @@ impl Workspaces {
             profiles.insert(name.clone(), profile);
         }
         self.save_profiles(profiles)?;
-        let mut stopped = Vec::new();
+        let mut edit = WorkspaceEdit::default();
         let metadata = old
             .as_ref()
             .and_then(|name| registry.workspaces.remove(name));
@@ -296,13 +327,25 @@ impl Workspaces {
                     } else {
                         if let Some(session) = entry.session {
                             session.request_stop();
-                            stopped.push(session);
+                            edit.stopped.push(session);
                         }
                         continue;
                     }
                 }
                 registry.entries.insert(key, entry);
             }
+        }
+        if let Some(old_name) = &old {
+            registry.agents.retain(|_, (workspace, _)| {
+                if workspace != old_name {
+                    return true;
+                }
+                if let Some(new_name) = &new {
+                    workspace.clone_from(new_name);
+                    return true;
+                }
+                false
+            });
         }
         if let Some(name) = &new {
             registry
@@ -312,12 +355,75 @@ impl Workspaces {
         drop(registry);
         notify_change(&self.changes, new.as_deref().or(old.as_deref()), None);
         eprintln!("Workspace changed: {old:?} -> {new:?}");
-        for session in stopped {
-            session
-                .join()
-                .await
-                .map_err(|error| Status::internal(error.to_string()))?;
+        Ok(edit)
+    }
+
+    pub(super) async fn agent_profiles(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<AgentSessionProfile>, Status> {
+        let registry = self.sessions.lock().await;
+        if !registry.workspaces.contains_key(workspace) {
+            return Err(Status::not_found("Unknown workspace"));
         }
+        Ok(registry
+            .agents
+            .values()
+            .filter(|(owner, _)| owner == workspace)
+            .map(|(_, profile)| profile.clone())
+            .collect())
+    }
+
+    pub(super) async fn set_agent(
+        &self,
+        workspace: &str,
+        profile: AgentSessionProfile,
+    ) -> Result<(), Status> {
+        let mut registry = self.sessions.lock().await;
+        if registry
+            .agents
+            .get(&profile.id)
+            .is_some_and(|(owner, _)| owner != workspace)
+        {
+            return Err(Status::already_exists(
+                "Agent tab belongs to another workspace",
+            ));
+        }
+        let mut profiles = registry.profiles();
+        let sessions = &mut profiles
+            .get_mut(workspace)
+            .ok_or_else(|| Status::not_found("Unknown workspace"))?
+            .sessions;
+        match sessions.iter_mut().find(|entry| entry.id() == profile.id) {
+            Some(entry @ WorkspaceSessionProfile::Agent(_)) => {
+                *entry = WorkspaceSessionProfile::Agent(profile.clone());
+            }
+            Some(_) => return Err(Status::already_exists("Workspace tab ID already exists")),
+            None => sessions.push(WorkspaceSessionProfile::Agent(profile.clone())),
+        }
+        self.save_profiles(profiles)?;
+        registry
+            .agents
+            .insert(profile.id.clone(), (workspace.to_owned(), profile));
+        notify_change(&self.changes, Some(workspace), None);
+        Ok(())
+    }
+
+    pub(super) async fn remove_agent(&self, id: &str) -> Result<(), Status> {
+        let mut registry = self.sessions.lock().await;
+        let (workspace, _) = registry
+            .agents
+            .get(id)
+            .ok_or_else(|| Status::not_found("Unknown workspace agent"))?;
+        let mut profiles = registry.profiles();
+        profiles
+            .get_mut(workspace)
+            .expect("Agent workspace exists")
+            .sessions
+            .retain(|session| session.id() != id);
+        self.save_profiles(profiles)?;
+        notify_change(&self.changes, Some(workspace), None);
+        registry.agents.remove(id);
         Ok(())
     }
 
@@ -377,7 +483,12 @@ impl Workspaces {
                 .ok_or_else(|| Status::invalid_argument("Session is required"))?,
         )?;
         let mut sessions = self.sessions.lock().await;
-        if sessions.entries.contains_key(&key) {
+        if sessions.entries.contains_key(&key)
+            || sessions
+                .agents
+                .values()
+                .any(|(workspace, profile)| workspace == &key.0 && profile.id == key.1)
+        {
             return Err(Status::already_exists("Session already exists"));
         }
         if sessions
@@ -436,7 +547,12 @@ impl Workspaces {
             return Ok(info(&key, entry));
         }
         let new_key = (key.0.clone(), name);
-        if registry.entries.contains_key(&new_key) {
+        if registry.entries.contains_key(&new_key)
+            || registry
+                .agents
+                .values()
+                .any(|(workspace, profile)| workspace == &new_key.0 && profile.id == new_key.1)
+        {
             return Err(Status::already_exists("Session already exists"));
         }
         let mut profile = entry.profile.clone();
@@ -616,9 +732,11 @@ impl Workspaces {
                 metadata: Metadata::new(),
                 sessions: Vec::new(),
             });
-        workspace.sessions.retain(|profile| profile.name != key.1);
+        workspace.sessions.retain(|profile| !matches!(profile, WorkspaceSessionProfile::Terminal(terminal) if terminal.name == key.1));
         if let Some(profile) = replacement {
-            workspace.sessions.push(profile.clone());
+            workspace
+                .sessions
+                .push(WorkspaceSessionProfile::Terminal(profile.clone()));
         }
         self.save_profiles(profiles)
     }

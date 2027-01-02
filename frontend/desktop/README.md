@@ -8,7 +8,9 @@ Profiles belong to the daemon. Use **Session settings** in a tab to edit its sav
 
 ## Daemon builds and SSH setup
 
-Run `bash frontend/desktop/tool/build_daemon.sh` from the repository root before packaging Flutter. The script uses Zig and `cargo-zigbuild` for the Linux musl and Windows builds and builds the native macOS daemon when run on macOS. It stages the outputs in `frontend/desktop/assets/daemon-binaries/` for bundling and keeps standalone copies in `prebuild_binaries/sexy_terminald/`.
+Run `python3 frontend/desktop/tool/build_daemon.py` from the repository root before packaging Flutter. The script uses Zig and `cargo-zigbuild` for the Linux musl and Windows builds and builds the native macOS daemon when run on macOS. It stages the outputs in `frontend/desktop/assets/daemon-binaries/` for bundling and keeps standalone copies in `prebuild_binaries/sexy_terminald/`.
+
+For a Linux ARM64 test build, run `python3 frontend/desktop/tool/build_daemon.py --platform linux-arm64`. A single-platform build updates the selected binary, the desktop manifest, and the desktop app version. Build all platforms before packaging a release.
 
 Flutter extracts the appropriate bundled binary to `daemon-binaries/<version>/<build-name>` under its application-support directory on demand. A content check allows the same file to be reused across connections. For signed macOS releases, sign the native daemon before packaging the asset and verify that it launches after extraction.
 

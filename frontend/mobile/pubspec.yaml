@@ -1,6 +1,6 @@
 name: sexy_terminal_mobile
 publish_to: none
-version: 0.2.27+227
+version: 0.2.36+236
 environment:
   sdk: ^3.10.0
 dependencies:

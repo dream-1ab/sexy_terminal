@@ -48,7 +48,7 @@ class _DockTabBarState extends ConsumerState<DockTabBar> {
                   itemBuilder: (context, index) {
                     if (index == group.panels.length) {
                       return IconButton(
-                        tooltip: 'New terminal tab',
+                        tooltip: 'New tab',
                         icon: Icon(Icons.add, size: 16, color: theme.tabTextColor),
                         onPressed: () => theme.onAddTab?.call(group.id),
                       );

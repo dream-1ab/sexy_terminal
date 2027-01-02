@@ -155,7 +155,7 @@ printf 'SEXY_DAEMON_ARCH=%s\n' "$(uname -m)"
       final build = await findDaemonBuild('sexy_terminald-linux-$arch');
       if (build == null) {
         throw StateError(
-          'Linux daemon build missing. Run frontend/desktop/tool/build_daemon.sh.',
+          'Linux daemon build missing. Run python3 frontend/desktop/tool/build_daemon.py.',
         );
       }
       final installed = path.isEmpty

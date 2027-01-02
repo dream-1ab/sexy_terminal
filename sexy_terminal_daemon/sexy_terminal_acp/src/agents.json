@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "agents": [
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "platforms": ["linux", "macos", "windows"],
+      "program": "opencode",
+      "home_program": ".opencode/bin/opencode",
+      "args": ["acp"],
+      "install_instructions": [
+        "Install OpenCode on the machine running the daemon using the official installation guide.",
+        "Install OpenCode under the daemon user's .opencode/bin directory or put opencode on the daemon's PATH. Configure a model provider in OpenCode."
+      ],
+      "setup_url": "https://opencode.ai/docs/"
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "platforms": ["linux", "macos", "windows"],
+      "program": "codex-acp",
+      "args": [],
+      "install_instructions": [
+        "Install Node.js and the Codex ACP adapter on the machine running the daemon.",
+        "Run npm install -g @agentclientprotocol/codex-acp.",
+        "Make sure codex-acp is on the daemon user's PATH and configure Codex authentication on that machine."
+      ],
+      "setup_url": "https://github.com/agentclientprotocol/codex-acp"
+    }
+  ]
+}

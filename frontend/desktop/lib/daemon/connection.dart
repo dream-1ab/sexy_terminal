@@ -7,6 +7,7 @@ import 'package:grpc/grpc.dart';
 import 'package:flutter/foundation.dart';
 
 import '../utils/app_log.dart';
+import 'generated/acp.pbgrpc.dart';
 import 'generated/filesystem.pbgrpc.dart';
 import 'generated/monitoring.pbgrpc.dart';
 import 'connection_monitor.dart';
@@ -169,6 +170,9 @@ class DaemonConnection {
   ValueListenable<PortForwardingStatus> get forwardingStatus =>
       _forwardingStatus;
   late final TerminalDaemonClient client;
+  late final AgentConversationsClient agents = AgentConversationsClient(
+    _channel!,
+  );
   late final FileSystemClient files = FileSystemClient(_channel!);
   late final SystemMonitorClient monitor = SystemMonitorClient(_channel!);
   late final monitoring = ConnectionMonitor(

@@ -33,6 +33,12 @@ fn lifecycle_error(error: Box<dyn std::error::Error + Send + Sync>) -> Status {
     }
 }
 
+impl Daemon {
+    async fn edit_workspace(&self, old: Option<String>, new: Option<String>) -> Result<(), Status> {
+        self.workspaces.edit_workspace(old, new).await?.join().await
+    }
+}
+
 #[tonic::async_trait]
 impl TerminalDaemon for Daemon {
     type AttachStream = ReceiverStream<Result<rpc::ScreenUpdate, Status>>;
@@ -105,8 +111,7 @@ impl TerminalDaemon for Daemon {
         &self,
         request: Request<rpc::WorkspaceRef>,
     ) -> Result<Response<rpc::Empty>, Status> {
-        self.workspaces
-            .edit_workspace(None, Some(request.into_inner().name))
+        self.edit_workspace(None, Some(request.into_inner().name))
             .await?;
         Ok(Response::new(rpc::Empty {}))
     }
@@ -116,8 +121,7 @@ impl TerminalDaemon for Daemon {
         request: Request<rpc::RenameWorkspaceRequest>,
     ) -> Result<Response<rpc::Empty>, Status> {
         let request = request.into_inner();
-        self.workspaces
-            .edit_workspace(Some(request.name), Some(request.new_name))
+        self.edit_workspace(Some(request.name), Some(request.new_name))
             .await?;
         Ok(Response::new(rpc::Empty {}))
     }
@@ -126,8 +130,7 @@ impl TerminalDaemon for Daemon {
         &self,
         request: Request<rpc::WorkspaceRef>,
     ) -> Result<Response<rpc::Empty>, Status> {
-        self.workspaces
-            .edit_workspace(Some(request.into_inner().name), None)
+        self.edit_workspace(Some(request.into_inner().name), None)
             .await?;
         Ok(Response::new(rpc::Empty {}))
     }
@@ -355,13 +358,12 @@ mod tests {
             r#"[{"name":"dev","sessions":[{"id":"shell","name":"Shell"}]}]"#,
         )
         .unwrap();
-        let daemon = Daemon {
-            workspaces: Arc::new(Workspaces::new(
-                path.clone(),
-                profiles::load(&path).unwrap(),
-            )),
-            stop: watch::channel(false).0,
-        };
+        let workspaces = Arc::new(Workspaces::new(
+            path.clone(),
+            profiles::load(&path).unwrap(),
+        ));
+        let stop = watch::channel(false).0;
+        let daemon = Daemon { workspaces, stop };
         let session = rpc::SessionRef {
             workspace: "dev".into(),
             name: "Shell".into(),
@@ -429,7 +431,7 @@ mod tests {
         let saved = profiles::load(&path).unwrap();
         assert_eq!(encode_metadata(&saved[0].metadata).json, workspace_metadata);
         assert_eq!(
-            encode_metadata(&saved[0].sessions[0].metadata).json,
+            encode_metadata(&saved[0].sessions[0].terminal().metadata).json,
             session_metadata
         );
     }
@@ -438,10 +440,9 @@ mod tests {
     async fn workspace_changes_persist() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspaces.json");
-        let daemon = Daemon {
-            workspaces: Arc::new(Workspaces::new(path.clone(), Vec::new())),
-            stop: watch::channel(false).0,
-        };
+        let workspaces = Arc::new(Workspaces::new(path.clone(), Vec::new()));
+        let stop = watch::channel(false).0;
+        let daemon = Daemon { workspaces, stop };
         use tokio_stream::StreamExt;
         let mut changes = daemon
             .watch_changes(Request::new(rpc::Empty {}))
@@ -517,13 +518,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspaces.json");
         std::fs::write(&path, "[]").unwrap();
-        let daemon = Daemon {
-            workspaces: Arc::new(Workspaces::new(
-                path.clone(),
-                profiles::load(&path).unwrap(),
-            )),
-            stop: watch::channel(false).0,
-        };
+        let workspaces = Arc::new(Workspaces::new(
+            path.clone(),
+            profiles::load(&path).unwrap(),
+        ));
+        let stop = watch::channel(false).0;
+        let daemon = Daemon { workspaces, stop };
         for workspace in ["dev", "ops"] {
             daemon
                 .create(Request::new(rpc::CreateSession {
@@ -566,7 +566,12 @@ mod tests {
             .unwrap();
         assert!(runs[0].borrow().is_none());
         assert!(runs[1].borrow().is_some());
-        assert_eq!(profiles::load(&path).unwrap()[0].sessions[0].name, "Shell");
+        assert_eq!(
+            profiles::load(&path).unwrap()[0].sessions[0]
+                .terminal()
+                .name,
+            "Shell"
+        );
 
         daemon.restart_session(Request::new(dev)).await.unwrap();
         let mut restarted = daemon
@@ -609,8 +614,11 @@ mod tests {
             .await
             .unwrap();
         let profiles = profiles::load(&path).unwrap();
-        assert!(profiles[1].sessions[0].auto_start);
-        assert_eq!(profiles[1].sessions[0].startup_input, ["echo saved"]);
+        assert!(profiles[1].sessions[0].terminal().auto_start);
+        assert_eq!(
+            profiles[1].sessions[0].terminal().startup_input,
+            ["echo saved"]
+        );
         let page = daemon
             .get_scrollback(Request::new(rpc::ScrollbackRequest {
                 session: Some(ops),
@@ -634,11 +642,13 @@ mod tests {
             .await
             .unwrap()
             .into_inner();
-        assert_eq!(renamed.id, profiles[1].sessions[0].id);
+        assert_eq!(renamed.id, profiles[1].sessions[0].id());
         assert!(renamed.running);
         assert!(!runs[1].has_changed().unwrap());
         assert_eq!(
-            profiles::load(&path).unwrap()[1].sessions[0].name,
+            profiles::load(&path).unwrap()[1].sessions[0]
+                .terminal()
+                .name,
             "Monitoring"
         );
 
@@ -663,6 +673,6 @@ mod tests {
 
         assert_eq!(names, ["dev", "ops"]);
         assert!(persisted[0].sessions.is_empty());
-        assert_eq!(persisted[1].sessions[0].name, "Monitoring");
+        assert_eq!(persisted[1].sessions[0].terminal().name, "Monitoring");
     }
 }

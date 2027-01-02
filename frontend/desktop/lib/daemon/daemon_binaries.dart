@@ -13,7 +13,7 @@ Future<String> loadDaemonVersion() async {
   final asset = _daemonAsset(manifest, 'manifest.json');
   if (asset == null) {
     throw StateError(
-      'Daemon manifest is missing. Run frontend/desktop/tool/build_daemon.sh before building the app.',
+      'Daemon manifest is missing. Run python3 frontend/desktop/tool/build_daemon.py before building the app.',
     );
   }
   final data = jsonDecode(await rootBundle.loadString(asset));

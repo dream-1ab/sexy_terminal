@@ -1,3 +1,4 @@
+mod acp;
 mod filesystem;
 pub(crate) mod monitoring;
 mod terminal;
@@ -46,11 +47,12 @@ pub async fn serve(config: Option<PathBuf>) -> crate::Result<()> {
         workspaces
             .iter()
             .flat_map(|workspace| &workspace.sessions)
-            .filter(|session| session.auto_start)
+            .filter(|session| matches!(session, profiles::WorkspaceSessionProfile::Terminal(terminal) if terminal.auto_start))
             .count()
     );
     let workspaces = Arc::new(Workspaces::new(profile_path, workspaces));
     let (stop, mut stopped) = watch::channel(false);
+    let acp = acp::new(stop.subscribe(), Arc::clone(&workspaces))?;
     let daemon = Daemon {
         workspaces: Arc::clone(&workspaces),
         stop: stop.clone(),
@@ -58,11 +60,12 @@ pub async fn serve(config: Option<PathBuf>) -> crate::Result<()> {
     let service =
         TerminalDaemonServer::new(daemon).send_compressed(tonic::codec::CompressionEncoding::Gzip);
     eprintln!(
-        "Serving terminal, filesystem, and monitoring RPCs on {}",
+        "Serving terminal, filesystem, monitoring, and agent RPCs on {}",
         crate::ADDRESS
     );
     let result = tonic::transport::Server::builder()
         .add_service(service)
+        .add_service(acp.grpc())
         .add_service(filesystem::service(stop.subscribe()))
         .add_service(monitoring::service(stop.subscribe()))
         .serve_with_incoming_shutdown(TcpListenerStream::new(incoming), async {
@@ -72,6 +75,8 @@ pub async fn serve(config: Option<PathBuf>) -> crate::Result<()> {
             }
         })
         .await;
+    stop.send_replace(true);
+    acp.shutdown().await;
     eprintln!("Stopping daemon sessions");
     workspaces.shutdown().await?;
     eprintln!("Daemon stopped");

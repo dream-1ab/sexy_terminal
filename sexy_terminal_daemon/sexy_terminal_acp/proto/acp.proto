@@ -1,0 +1,266 @@
+syntax = "proto3";
+
+package sexyterminal.acp.v1;
+
+// Agent sessions run independently of frontend attachments and workspace profiles.
+service AgentConversations {
+  rpc ListAgentSessions(ListAgentSessionsRequest) returns (ListAgentSessionsResponse);
+  // Resolve a watchable handle without starting the agent session.
+  rpc AttachAgentSession(AgentSessionRef) returns (Conversation);
+  rpc StartAgentSession(AgentSessionRef) returns (Conversation);
+  rpc StopAgentSession(AgentSessionRef) returns (Accepted);
+  rpc ForkAgentSession(AgentSessionRef) returns (ForkAgentSessionResponse);
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse);
+  rpc ListConversations(ListConversationsRequest) returns (ListConversationsResponse);
+  rpc CreateConversation(CreateConversationRequest) returns (Conversation);
+  rpc ListWorkspaceAgents(ListWorkspaceAgentsRequest) returns (ListWorkspaceAgentsResponse);
+  // Save or update a tab's reference to an existing agent session.
+  rpc SetWorkspaceAgent(SetWorkspaceAgentRequest) returns (WorkspaceAgent);
+  rpc RemoveWorkspaceAgent(WorkspaceAgentRef) returns (Accepted);
+  rpc WatchConversation(ConversationRef) returns (stream ConversationUpdate);
+  rpc SetSessionMode(SetSessionModeRequest) returns (Accepted);
+  rpc SetSessionConfigOption(SetSessionConfigOptionRequest) returns (Accepted);
+  rpc SendPrompt(SendPromptRequest) returns (Accepted);
+  rpc AnswerElicitation(AnswerElicitationRequest) returns (Accepted);
+  rpc AnswerPermission(AnswerPermissionRequest) returns (Accepted);
+  rpc CancelTurn(ConversationRef) returns (Accepted);
+}
+
+message AgentSessionRef {
+  string agent_id = 1;
+  string session_id = 2;
+  string working_directory = 3;
+}
+message ForkAgentSessionResponse {
+  oneof outcome {
+    // The agent-owned fork is saved and can be explicitly started.
+    AgentSessionRef session = 1;
+    string unsupported_reason = 2;
+  }
+}
+message ListAgentSessionsRequest {
+  string agent_id = 1;
+  optional string working_directory = 2;
+  optional string cursor = 3;
+}
+message AgentSessionInfo {
+  AgentSessionRef session = 1;
+  optional string title = 2;
+  optional string updated_at = 3;
+  Conversation conversation = 4;
+}
+message ListAgentSessionsResponse {
+  repeated AgentSessionInfo sessions = 1;
+  optional string next_cursor = 2;
+}
+message ListAgentsRequest {}
+message ListAgentsResponse { repeated Agent agents = 1; }
+message Agent {
+  string id = 1;
+  string name = 2;
+  Availability availability = 3;
+  repeated string install_instructions = 4;
+  string setup_url = 5;
+}
+enum Availability {
+  AVAILABILITY_UNSPECIFIED = 0;
+  READY = 1;
+  MISSING = 2;
+  UNSUPPORTED_PLATFORM = 3;
+}
+
+message ListConversationsRequest {}
+message ListConversationsResponse { repeated Conversation conversations = 1; }
+message CreateConversationRequest {
+  string agent_id = 1;
+  oneof location {
+    string absolute_path = 2;
+    HomeDirectory home = 3;
+  }
+}
+message HomeDirectory {}
+message ListWorkspaceAgentsRequest { string workspace = 1; }
+message ListWorkspaceAgentsResponse { repeated WorkspaceAgent agents = 1; }
+message SetWorkspaceAgentRequest {
+  string workspace = 1;
+  optional string id = 2;
+  string agent_id = 3;
+  string session_id = 4;
+}
+message WorkspaceAgentRef { string id = 1; }
+message WorkspaceAgent {
+  string id = 1;
+  string agent_id = 2;
+  string session_id = 3;
+}
+
+message ConversationRef { string conversation_id = 1; }
+message Conversation {
+  string id = 1;
+  string agent_id = 2;
+  string working_directory = 3;
+  ConversationState state = 4;
+  bool steering = 5;
+  uint32 queued_prompts = 6;
+  string error = 7;
+  reserved 8;
+  optional string agent_session_id = 9;
+  uint32 attached_views = 10;
+}
+enum ConversationState {
+  CONVERSATION_STATE_UNSPECIFIED = 0;
+  IDLE = 1;
+  RUNNING = 2;
+  CANCELLING = 3;
+  CLOSED = 4;
+  FAILED = 5;
+  STOPPED = 6;
+  STARTING = 7;
+}
+// ACP JSON fields preserve agent-specific metadata and option types.
+message SessionMetadata {
+  string initialize_result_json = 1;
+  string new_session_result_json = 2;
+  string config_options_json = 3;
+  string usage_json = 4;
+  string available_commands_json = 5;
+  string last_prompt_result_json = 6;
+  PromptCapabilities prompt_capabilities = 7;
+  string session_modes_json = 8;
+}
+message SetSessionModeRequest {
+  string conversation_id = 1;
+  string mode_id = 2;
+}
+message SetSessionConfigOptionRequest {
+  string conversation_id = 1;
+  string config_id = 2;
+  oneof value {
+    string select_value = 3;
+    bool boolean_value = 4;
+  }
+}
+message SendPromptRequest {
+  string conversation_id = 1;
+  string text = 2;
+  // Prefer the advertised steering extension for a running turn.
+  bool steer = 3;
+  // Appended after legacy text, in the order supplied.
+  repeated PromptContent content = 4;
+}
+message PromptCapabilities {
+  bool image = 1;
+  bool audio = 2;
+  bool embedded_context = 3;
+}
+message PromptContent {
+  oneof block {
+    string text = 1;
+    PromptMedia image = 2;
+    PromptMedia audio = 3;
+    PromptResourceLink resource_link = 4;
+    PromptEmbeddedResource resource = 5;
+  }
+}
+message PromptMedia {
+  bytes data = 1;
+  string mime_type = 2;
+  string name = 3;
+}
+message PromptResourceLink {
+  string uri = 1;
+  string name = 2;
+  optional string mime_type = 3;
+  optional int64 size = 4;
+  optional string description = 5;
+}
+message PromptEmbeddedResource {
+  string uri = 1;
+  optional string mime_type = 2;
+  oneof data {
+    string text = 3;
+    bytes blob = 4;
+  }
+}
+message Elicitation {
+  string id = 1;
+  string message = 2;
+  string schema_json = 3;
+}
+message AnswerElicitationRequest {
+  string conversation_id = 1;
+  string elicitation_id = 2;
+  oneof answer {
+    string content_json = 3;
+    DeclineElicitation decline = 4;
+  }
+}
+message DeclineElicitation {}
+
+message AnswerPermissionRequest {
+  string conversation_id = 1;
+  string permission_id = 2;
+  oneof answer {
+    string option_id = 3;
+    CancelPermission cancel = 4;
+  }
+}
+message CancelPermission {}
+message Accepted {}
+
+message Permission {
+  string id = 1;
+  string tool_call_json = 2;
+  repeated PermissionOption options = 3;
+  string tool_call_id = 4;
+  optional string title = 5;
+  optional string tool_kind = 6;
+  optional string tool_status = 7;
+  optional string raw_input_json = 8;
+  repeated ToolLocation locations = 9;
+}
+message ToolLocation {
+  string path = 1;
+  optional uint32 line = 2;
+}
+message PermissionOption {
+  string id = 1;
+  string label = 2;
+  string kind = 3;
+}
+message TurnFinished {
+  string stop_reason = 1;
+  string error = 2;
+  optional uint64 elapsed_ms = 3;
+}
+message SubmittedPrompt {
+  string text = 1;
+  bool steered = 2;
+  repeated string attachments = 3;
+}
+message ConversationSnapshot {
+  Conversation conversation = 1;
+  repeated Permission permissions = 2;
+  // Older transcript events may be evicted from the in-memory replay buffer.
+  bool history_truncated = 3;
+  SessionMetadata metadata = 4;
+  repeated Elicitation elicitations = 5;
+}
+message ConversationUpdate {
+  oneof update {
+    // Sent at subscription and after lag. Discard the previous local view and
+    // replay the following transcript events before applying live updates.
+    ConversationSnapshot snapshot = 1;
+    Conversation conversation = 2;
+    // The ACP v1 session/update payload, excluding the outer session ID.
+    string agent_update_json = 3;
+    Permission permission = 4;
+    string permission_resolved = 5;
+    SubmittedPrompt prompt = 6;
+    TurnFinished turn_finished = 7;
+    SessionMetadata metadata = 8;
+    bool reset_replay = 9;
+    Elicitation elicitation = 10;
+    string elicitation_resolved = 11;
+  }
+}

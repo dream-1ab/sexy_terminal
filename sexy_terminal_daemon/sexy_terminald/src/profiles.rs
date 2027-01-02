@@ -13,10 +13,36 @@ pub type Metadata = serde_json::Map<String, serde_json::Value>;
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceProfile {
     pub name: String,
-    pub sessions: Vec<SessionProfile>,
+    pub sessions: Vec<WorkspaceSessionProfile>,
     #[serde(default, skip_serializing_if = "Metadata::is_empty")]
     pub metadata: Metadata,
 }
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum WorkspaceSessionProfile {
+    Terminal(SessionProfile),
+    Agent(AgentSessionProfile),
+}
+
+impl WorkspaceSessionProfile {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Terminal(profile) => &profile.id,
+            Self::Agent(profile) => &profile.id,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn terminal(&self) -> &SessionProfile {
+        match self {
+            Self::Terminal(profile) => profile,
+            Self::Agent(_) => panic!("expected a terminal profile"),
+        }
+    }
+}
+
+pub use sexy_terminal_acp::AgentSessionProfile;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +119,7 @@ pub fn load(path: &std::path::Path) -> io::Result<Vec<WorkspaceProfile>> {
     let profiles: Vec<WorkspaceProfile> = serde_json::from_reader(std::fs::File::open(path)?)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let mut workspaces = HashSet::new();
+    let mut agent_ids = HashSet::new();
     for workspace in &profiles {
         let mut names = HashSet::new();
         let mut ids = HashSet::new();
@@ -103,11 +130,13 @@ pub fn load(path: &std::path::Path) -> io::Result<Vec<WorkspaceProfile>> {
             ));
         }
         for session in &workspace.sessions {
-            if session.name.trim().is_empty()
-                || session.id.trim().is_empty()
-                || !names.insert(&session.name)
-                || !ids.insert(&session.id)
-            {
+            let invalid_name = match session {
+                WorkspaceSessionProfile::Terminal(profile) => {
+                    profile.name.trim().is_empty() || !names.insert(&profile.name)
+                }
+                WorkspaceSessionProfile::Agent(_) => false,
+            };
+            if invalid_name || session.id().trim().is_empty() || !ids.insert(session.id()) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -116,10 +145,11 @@ pub fn load(path: &std::path::Path) -> io::Result<Vec<WorkspaceProfile>> {
                     ),
                 ));
             }
-            if session
-                .startup_input
-                .iter()
-                .any(|line| line.contains(['\r', '\n']))
+            if let WorkspaceSessionProfile::Terminal(session) = session
+                && session
+                    .startup_input
+                    .iter()
+                    .any(|line| line.contains(['\r', '\n']))
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -127,6 +157,16 @@ pub fn load(path: &std::path::Path) -> io::Result<Vec<WorkspaceProfile>> {
                         "Startup input entries must be single lines in session '{}'",
                         session.name
                     ),
+                ));
+            }
+            if let WorkspaceSessionProfile::Agent(profile) = session
+                && (!agent_ids.insert(&profile.id)
+                    || profile.agent_id.trim().is_empty()
+                    || profile.session_id.trim().is_empty())
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Agent profiles require a unique ID, an agent ID, and an agent session ID",
                 ));
             }
         }
@@ -173,12 +213,19 @@ mod tests {
             &[
                 WorkspaceProfile {
                     name: "operations".into(),
-                    sessions: vec![session.clone()],
+                    sessions: vec![WorkspaceSessionProfile::Terminal(session.clone())],
                     metadata: Metadata::new(),
                 },
                 WorkspaceProfile {
                     name: "dev".into(),
-                    sessions: vec![session],
+                    sessions: vec![
+                        WorkspaceSessionProfile::Terminal(session),
+                        WorkspaceSessionProfile::Agent(AgentSessionProfile::new(
+                            "chat-tab".into(),
+                            "opencode".into(),
+                            "agent-session".into(),
+                        )),
+                    ],
                     metadata: Metadata::new(),
                 },
             ],
@@ -187,7 +234,16 @@ mod tests {
         let workspaces = load(&path).unwrap();
         assert_eq!(workspaces.len(), 2);
         assert_eq!(workspaces[1].name, "dev");
-        assert_eq!(workspaces[1].sessions[0].name, "Shell");
-        assert_eq!(workspaces[0].sessions[0].args, ["-l"]);
+        assert_eq!(workspaces[1].sessions[0].terminal().name, "Shell");
+        let WorkspaceSessionProfile::Agent(tab) = &workspaces[1].sessions[1] else {
+            panic!("expected saved agent tab reference");
+        };
+        assert_eq!(
+            serde_json::to_value(tab).unwrap(),
+            serde_json::json!({
+                "kind": "agent", "id": "chat-tab", "agent_id": "opencode", "session_id": "agent-session",
+            })
+        );
+        assert_eq!(workspaces[0].sessions[0].terminal().args, ["-l"]);
     }
 }

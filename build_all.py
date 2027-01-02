@@ -11,10 +11,12 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
 
+from frontend.desktop.tool.build_daemon import find_zig
 from frontend.desktop.tool.daemon_version import MANIFEST, release_metadata
 
 ROOT = Path(__file__).resolve().parent
@@ -45,20 +47,6 @@ def digest(data):
 
 def powershell_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
-
-
-def find_zig():
-    if executable := shutil.which("zig"):
-        return Path(executable)
-    for directory in (
-        Path.home() / ".local/bin",
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        Path("/private/tmp/reminal-zig-0152/ziglang"),
-    ):
-        if executable := shutil.which("zig", path=str(directory)):
-            return Path(executable)
-    return None
 
 
 def build_windows(args, staging, version):
@@ -189,7 +177,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix=f".{version}-", dir=RELEASES) as temp:
         staging = Path(temp)
         run("cargo", "test", "--locked", cwd=DAEMON)
-        run("bash", "frontend/desktop/tool/build_daemon.sh", env=env)
+        run(sys.executable, "frontend/desktop/tool/build_daemon.py", env=env)
         daemons = staging / "daemon"
         daemons.mkdir()
         source_manifest = ROOT / "prebuild_binaries/sexy_terminald" / MANIFEST

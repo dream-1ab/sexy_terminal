@@ -129,8 +129,15 @@ void main() {
     expect(find.byType(DockArea), findsOneWidget);
     expect(find.text('Welcome'), findsOneWidget);
     expect(find.text('+ New terminal'), findsNothing);
-    expect(find.byTooltip('New terminal tab'), findsOneWidget);
+    expect(find.byTooltip('New tab'), findsOneWidget);
     expect(find.text('New terminal'), findsOneWidget);
+    expect(find.text('New coding agent'), findsOneWidget);
+    await tester.tap(find.byTooltip('New tab'));
+    await tester.pumpAndSettle();
+    expect(find.text('Coding agent'), findsOneWidget);
+    expect(find.text('Terminal'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Coding agent'))).pop();
+    await tester.pumpAndSettle();
     expect(find.text('Resource monitor'), findsOneWidget);
     expect(find.text('File browser'), findsOneWidget);
   });

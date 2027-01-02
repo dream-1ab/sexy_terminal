@@ -11,7 +11,7 @@ Build from this crate directory. The Linux release targets below link musl stati
 | `aarch64-apple-darwin` | Apple Silicon | Native development and test target |
 | `x86_64-pc-windows-gnu` | 64-bit Intel or AMD | Windows executable, also tested under x64 emulation on Windows 11 ARM64 |
 
-Run `bash frontend/desktop/tool/build_daemon.sh` from the repository root to stage Linux, Windows and native macOS builds for Flutter. Native macOS packaging requires macOS. The staged files in `prebuild_binaries/sexy_terminald/` and `frontend/desktop/assets/daemon-binaries/` stay out of Git.
+Run `python3 frontend/desktop/tool/build_daemon.py` from the repository root to stage Linux, Windows and native macOS builds for Flutter. Native macOS packaging requires macOS. The staged files in `prebuild_binaries/sexy_terminald/` and `frontend/desktop/assets/daemon-binaries/` stay out of Git.
 
 For a cross-build from macOS or Linux, install [Zig](https://ziglang.org/download/) and run:
 
@@ -26,6 +26,22 @@ The executables are at `target/<target>/release/sexy_terminald` or `sexy_termina
 `sexy_terminald` is the Rust backend for Sexy Terminal. The session owns the PTY and terminal buffer, including bounded scrollback, and keeps processing output while clients are detached. Clients will render a current screen snapshot and subscribe to subsequent updates. Resizing reflows wrapped primary screen lines and scrollback. The alternate screen resizes without reflow so full-screen programs can redraw.
 
 The daemon owns profile loading, process startup and restart, and the session registry. The CLI connects to the daemon over gRPC.
+
+## ACP conversations
+
+The sibling `sexy_terminal_acp` library owns the ACP runtime, gRPC schema, and service implementation. The daemon registers the service and provides the persistent workspace store.
+
+The `sexyterminal.acp.v1.AgentConversations` service runs ACP v1 agents as separate subprocesses. A conversation takes an absolute directory on the daemon host or the daemon user's home directory. List agent-owned sessions with `ListAgentSessions`. Use `AttachAgentSession` and `WatchConversation` to subscribe without starting execution. Multiple clients share the same live transcript and permission requests. `StartAgentSession` and `StopAgentSession` control execution independently of attachments.
+
+`ForkAgentSession` uses ACP v1's optional `session/fork` extension. It returns the new agent session reference or an unsupported reason. Start the resulting session explicitly to chat with it.
+
+Conversation snapshots include ACP initialization and session creation metadata, the latest configuration options, usage, available commands, and the latest successful prompt result when the agent provides them. Metadata updates are streamed separately from transcript replay. Use `SetSessionConfigOption` to change an advertised dropdown or toggle between turns.
+
+`SendPrompt` accepts text, images, audio, resource links, and embedded resources. The daemon checks the agent's advertised prompt capabilities before sending media or embedded resources. Resource links are passed to the agent as URIs. Permission events include the tool call ID, title, kind, status, input, and locations when supplied by the agent.
+
+A workspace agent tab stores its tab ID, agent ID, and agent-issued session ID. The Coding Agents list reads agent-owned sessions through ACP. Closing a view, removing a saved tab, or deleting its workspace preserves the underlying session. After a daemon restart, use Start to load or resume a saved session when the agent supports it. Remove older agent entries that include a name or working directory from the workspace configuration before loading it with this version.
+
+The bundled catalog lists OpenCode and Codex. Install and authenticate the desired agent on the daemon host, then refresh the agent list. Discovery uses the daemon user's PATH. The daemon exposes installation instructions through gRPC and does not run those instructions.
 
 ## Workspace profiles
 

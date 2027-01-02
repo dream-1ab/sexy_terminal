@@ -6,6 +6,7 @@ import '../workspace_tab.dart';
 class WelcomeTab extends WorkspaceTab {
   WelcomeTab({
     required this.onPressed,
+    required this.onAddAgent,
     required this.onOpenResourceMonitor,
     required this.onOpenFileBrowser,
     required this.onBackToLauncher,
@@ -21,6 +22,7 @@ class WelcomeTab extends WorkspaceTab {
   bool get closable => false;
 
   final VoidCallback onPressed;
+  final VoidCallback onAddAgent;
   final VoidCallback onOpenResourceMonitor;
   final VoidCallback onOpenFileBrowser;
   final VoidCallback onBackToLauncher;
@@ -44,6 +46,12 @@ class WelcomeTab extends WorkspaceTab {
                   Text('New terminal'),
                 ],
               ),
+            ),
+            const SizedBox(height: 12),
+            PushButton(
+              controlSize: ControlSize.regular,
+              onPressed: onAddAgent,
+              child: const Text('New coding agent'),
             ),
             const SizedBox(height: 12),
             PushButton(
